@@ -131,6 +131,15 @@ AUTO_JOIN_ROLE = "viewer"
 # send X-Workspace-Slug.
 # WORKSPACE_SUBDOMAIN_ROUTING = "true"
 
+# ─── OAuth dynamic client registration (optional) ──────────────
+# Off by default. Set to "true" to advertise /oauth/register (RFC 7591) for
+# older MCP clients that cannot use Client ID Metadata Documents. Some clients
+# prefer DCR whenever it is advertised, which is why this is opt-in. If Access
+# is in front of the Worker, bypass /.well-known/*, /oauth/token and
+# /oauth/register; leave /oauth/authorize protected.
+# OAUTH_DCR_ENABLED = "true"
+# RATE_LIMIT_DCR_MAX = "10"   # registration requests per client IP per window
+
 # ─── Secrets (set ONCE; they persist on the Worker across every deploy) ────────
 #   wrangler secret put JWT_SECRET
 # JWT_SECRET - random string that signs the short-lived OAuth consent token. Sign-in

@@ -1,7 +1,12 @@
 import type { HonoEnv } from "@projektor/types";
 import { type Context, Hono } from "hono";
 import { OAUTH_SCOPES_SUPPORTED } from "../auth/scopes";
-import { AUTHORIZE_ENDPOINT, TOKEN_ENDPOINT } from "../oauth/provider";
+import {
+	AUTHORIZE_ENDPOINT,
+	isClientRegistrationEnabled,
+	REGISTER_ENDPOINT,
+	TOKEN_ENDPOINT,
+} from "../oauth/provider";
 
 // PROJ-655: the two public OAuth discovery documents, mounted under /.well-known.
 //
@@ -75,41 +80,43 @@ router.get("/oauth-protected-resource/mcp/:workspaceId", (c) => {
 // path suffix) the correct one per RFC 8414 §3.
 router.get("/oauth-authorization-server", (c) => {
 	const origin = originOf(c);
+	const metadata: Record<string, unknown> = {
+		issuer: origin,
+		authorization_endpoint: `${origin}${AUTHORIZE_ENDPOINT}`,
+		token_endpoint: `${origin}${TOKEN_ENDPOINT}`,
+		// Same URL as the token endpoint, not a separate /oauth/revoke: the
+		// provider answers RFC 7009 revocation on the token endpoint itself.
+		// Advertising a path nothing serves would send every revocation to the
+		// SPA fallback, which answers 200 — and a client reading that as success
+		// would report a token revoked that is still live.
+		revocation_endpoint: `${origin}${TOKEN_ENDPOINT}`,
+		response_types_supported: ["code"],
+		response_modes_supported: ["query"],
+		grant_types_supported: ["authorization_code", "refresh_token"],
+		// OAuth 2.1: PKCE is mandatory and `plain` is not offered.
+		code_challenge_methods_supported: ["S256"],
+		// The two CIMD gating flags. Claude selects Client ID Metadata Documents
+		// only when `client_id_metadata_document_supported` is true AND "none"
+		// appears in `token_endpoint_auth_methods_supported`. Missing either one
+		// and it silently falls back to hunting for a `registration_endpoint`.
+		token_endpoint_auth_methods_supported: ["none"],
+		client_id_metadata_document_supported: true,
+		revocation_endpoint_auth_methods_supported: ["none"],
+		// RFC 9207. Advertised because PROJ-656 emits `iss` on authorization
+		// responses; a client may reject an `iss` it was not told to expect.
+		authorization_response_iss_parameter_supported: true,
+		scopes_supported: [...OAUTH_SCOPES_SUPPORTED],
+	};
 
-	return c.json(
-		{
-			issuer: origin,
-			authorization_endpoint: `${origin}${AUTHORIZE_ENDPOINT}`,
-			token_endpoint: `${origin}${TOKEN_ENDPOINT}`,
-			// Same URL as the token endpoint, not a separate /oauth/revoke: the
-			// provider answers RFC 7009 revocation on the token endpoint itself.
-			// Advertising a path nothing serves would send every revocation to the
-			// SPA fallback, which answers 200 — and a client reading that as success
-			// would report a token revoked that is still live.
-			revocation_endpoint: `${origin}${TOKEN_ENDPOINT}`,
-			response_types_supported: ["code"],
-			response_modes_supported: ["query"],
-			grant_types_supported: ["authorization_code", "refresh_token"],
-			// OAuth 2.1: PKCE is mandatory and `plain` is not offered.
-			code_challenge_methods_supported: ["S256"],
-			// The two CIMD gating flags. Claude selects Client ID Metadata Documents
-			// only when `client_id_metadata_document_supported` is true AND "none"
-			// appears in `token_endpoint_auth_methods_supported`. Missing either one
-			// and it silently falls back to hunting for a `registration_endpoint`.
-			token_endpoint_auth_methods_supported: ["none"],
-			client_id_metadata_document_supported: true,
-			revocation_endpoint_auth_methods_supported: ["none"],
-			// RFC 9207. Advertised because PROJ-656 emits `iss` on authorization
-			// responses; a client may reject an `iss` it was not told to expect.
-			authorization_response_iss_parameter_supported: true,
-			scopes_supported: [...OAUTH_SCOPES_SUPPORTED],
-			// Deliberately absent: `registration_endpoint`. RFC 7591 Dynamic Client
-			// Registration is deprecated, and advertising it would make clients prefer
-			// DCR over CIMD — the opposite of what the flags above are arranging.
-		},
-		200,
-		PUBLIC_HEADERS
-	);
+	// `registration_endpoint` is advertised only while the operator has opted into
+	// DCR. By default it stays absent: some clients prefer DCR whenever it is
+	// advertised, which is the opposite of what the CIMD flags above are arranging.
+	// When DCR is enabled, CIMD stays advertised too, so both client styles work.
+	if (isClientRegistrationEnabled(c.env)) {
+		metadata.registration_endpoint = `${origin}${REGISTER_ENDPOINT}`;
+	}
+
+	return c.json(metadata, 200, PUBLIC_HEADERS);
 });
 
 // Deliberately not served: the origin-level `/.well-known/oauth-protected-resource`.

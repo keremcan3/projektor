@@ -172,6 +172,7 @@ browser that holds your Access session:
 |------|-----------|---------|
 | `/.well-known/*` | the client, before any sign-in exists | bypassed |
 | `/oauth/token` | the client's server, with no cookies | bypassed |
+| `/oauth/register` | an older client using DCR, when you enable it (step 6a) | bypassed |
 | `/oauth/authorize` | your browser, to press "Allow access" | **left protected** |
 
 `/oauth/authorize` is where the human consents, so it needs the Access identity
@@ -185,6 +186,8 @@ less specific ones, so these sit alongside your existing app without changing it
 
 - `projektor.example.com/.well-known` → self-hosted app, policy: Bypass, Everyone
 - `projektor.example.com/oauth/token` → self-hosted app, policy: Bypass, Everyone
+- `projektor.example.com/oauth/register` → only if you enable dynamic client
+  registration in step 6a
 
 There is no `/oauth/revoke` to bypass. RFC 7009 revocation is served on the
 token endpoint itself, which is why the metadata advertises
@@ -207,6 +210,31 @@ Also confirm your `wrangler.toml` `run_worker_first` includes `/.well-known/*`
 alongside `/api/*`, `/mcp/*` and `/wiki`. Without it the static-asset handler
 answers discovery requests with the SPA shell and the client reports the server
 as not supporting OAuth at all.
+
+### 6a. Dynamic client registration (optional)
+
+Some older MCP clients cannot use a Client ID Metadata Document and expect a
+`registration_endpoint` instead. Projektor does not advertise that endpoint by
+default, because some clients prefer dynamic client registration whenever it is
+advertised. To let those older clients use browser sign-in, opt in:
+
+```toml
+[vars]
+OAUTH_DCR_ENABLED = "true"
+```
+
+When enabled, `/.well-known/oauth-authorization-server` also advertises
+`registration_endpoint: https://<your-host>/oauth/register`, while the CIMD flags
+stay advertised and existing connectors keep working. Only public clients can
+register (`token_endpoint_auth_method: "none"`), redirect URIs are validated, and
+registrations are rate-limited per client IP by `RATE_LIMIT_DCR_MAX` (default 10
+per window). Registration alone grants no workspace access: the client still goes
+through the consent screen and PKCE S256, and can do no more than the consenting
+user. Registered clients expire after 90 days, and the daily purge removes grants
+whose registered client is gone.
+
+If you enabled it behind Cloudflare Access, add the `/oauth/register` bypass
+application from step 6 as well.
 
 ### 7. Realtime WebSockets (optional)
 
@@ -241,6 +269,7 @@ The limits are plain `[vars]`, each a count per window:
 | `RATE_LIMIT_WINDOW_SECS` | the window length, in seconds, for every limit below | `60` |
 | `RATE_LIMIT_API_MAX` | requests carrying a bearer token (API and MCP), per token | `600` |
 | `RATE_LIMIT_AUTH_MAX` | requests with no bearer token (browser sessions, sign-in, OAuth), per client IP | `300` |
+| `RATE_LIMIT_DCR_MAX` | dynamic client registration requests, per client IP (only used when `OAUTH_DCR_ENABLED` is on) | `10` |
 | `RATE_LIMIT_AUTH_FAIL_MAX` | failed bearer-token authentications, per client IP | `50` |
 | `RATE_LIMIT_FEEDBACK_MAX` | public feedback submissions, per feedback source | `30` |
 | `RATE_LIMIT_FEEDBACK_IP_MAX` | public feedback submissions, per client IP | `100` |
@@ -508,7 +537,7 @@ commit, and push.
 | `wrangler d1 migrations apply` fails with an auth error | The API token is missing **D1: Edit** (the "Edit Cloudflare Workers" template omits it). Recreate as a custom token; verify with `wrangler d1 list`. |
 | Adding the MCP connector fails with "does not support OAuth" / discovery 404s | `/.well-known/*` is missing from `run_worker_first`, so the SPA fallback answers discovery instead of the Worker. |
 | Connector fails with "CIMD is enabled but `global_fetch_strictly_public` compatibility flag is not set" | The deployed Worker is running without the flag. It is in the template, but a config edit only takes effect on the next `wrangler deploy` — redeploy. |
-| Discovery or token requests return `302` to a Cloudflare login page | Cloudflare Access is in front of them. Add the two bypass applications from step 6 — and leave `/oauth/authorize` protected. |
+| Discovery or token requests return `302` to a Cloudflare login page | Cloudflare Access is in front of them. Add the two bypass applications from step 6 (plus `/oauth/register` if you enabled DCR) — and leave `/oauth/authorize` protected. |
 | Consent screen renders but pressing **Allow access** is blocked by CSP | You are on a build before v0.6.2: `form-action 'self'` blocked the redirect to the client, and Chrome reports it against `/oauth/authorize`, which looks like a false positive. Upgrade. |
 | `Wrangler requires at least Node.js v22` | Your workflow uses an older Node. wrangler 4.x needs **Node ≥ 22** — set `node-version: '22'` in `setup-node`. |
 | Release published but the instance didn't auto-deploy | The `DEPLOY_DISPATCH_REPO` variable is unset, or the release-bot GitHub App can't dispatch to the deploy repo. The dispatch step fails with **HTTP 404** (GitHub masks a permission failure as "Not Found"). Fix: install the App on the deploy repo with *Contents: Read and write*. |

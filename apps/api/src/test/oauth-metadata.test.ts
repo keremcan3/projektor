@@ -136,8 +136,8 @@ describe("RFC 8414 authorization server metadata", () => {
 
 		expect(body.client_id_metadata_document_supported).toBe(true);
 		expect(body.token_endpoint_auth_methods_supported).toContain("none");
-		// Advertising a registration endpoint would make clients prefer deprecated
-		// RFC 7591 DCR over CIMD, defeating the two flags above.
+		// By default no registration endpoint is advertised: some clients prefer
+		// RFC 7591 DCR whenever it is present, defeating the two flags above.
 		expect(body.registration_endpoint).toBeUndefined();
 	});
 
@@ -160,6 +160,62 @@ describe("RFC 8414 authorization server metadata", () => {
 		const res = await SELF.fetch(AS_URL);
 		expect(res.status).toBe(200);
 		expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+	});
+});
+
+describe("opt-in RFC 7591 client registration metadata", () => {
+	it("stays absent for unset and non-truthy settings", async () => {
+		for (const [index, value] of [undefined, "", "false", "0", "no"].entries()) {
+			env.OAUTH_DCR_ENABLED = value as unknown as string;
+			try {
+				// Discovery shares the IP-keyed auth limit (3 in tests), so give every
+				// probe its own address.
+				const res = await SELF.fetch(AS_URL, {
+					headers: { "CF-Connecting-IP": `198.51.100.${index + 1}` },
+				});
+				expect(res.status).toBe(200);
+				const body = await res.json<{ registration_endpoint?: string }>();
+				expect(body.registration_endpoint, `value: ${String(value)}`).toBeUndefined();
+			} finally {
+				env.OAUTH_DCR_ENABLED = undefined as unknown as string;
+			}
+		}
+	});
+
+	it("advertises the implemented endpoint when enabled and keeps CIMD available", async () => {
+		for (const [index, value] of ["true", "1", "yes", " TRUE "].entries()) {
+			env.OAUTH_DCR_ENABLED = value;
+			try {
+				const res = await SELF.fetch(AS_URL, {
+					headers: { "CF-Connecting-IP": `198.51.100.${index + 11}` },
+				});
+				expect(res.status).toBe(200);
+				const body = await res.json<{
+					registration_endpoint?: string;
+					client_id_metadata_document_supported: boolean;
+					token_endpoint_auth_methods_supported: string[];
+				}>();
+				expect(body.registration_endpoint, `value: ${value}`).toBe(`${HOST}/oauth/register`);
+				// Enabling the compatibility path must not take CIMD away from the
+				// clients that support both.
+				expect(body.client_id_metadata_document_supported).toBe(true);
+				expect(body.token_endpoint_auth_methods_supported).toContain("none");
+			} finally {
+				env.OAUTH_DCR_ENABLED = undefined as unknown as string;
+			}
+		}
+	});
+
+	it("derives registration_endpoint from the request host", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		try {
+			const other = "https://tenant.projektor.dev";
+			const res = await SELF.fetch(`${other}/.well-known/oauth-authorization-server`);
+			const body = await res.json<{ registration_endpoint?: string }>();
+			expect(body.registration_endpoint).toBe(`${other}/oauth/register`);
+		} finally {
+			env.OAUTH_DCR_ENABLED = undefined as unknown as string;
+		}
 	});
 });
 

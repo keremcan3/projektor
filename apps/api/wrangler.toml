@@ -98,6 +98,12 @@ DEFAULT_WORKSPACE_NAME = "Projektor"
 # viewer|member|none; owner and admin become viewer (only ADMIN_EMAILS grants owner).
 AUTO_JOIN_ROLE = "viewer"
 
+# Optional: opt-in RFC 7591 dynamic client registration for older MCP clients that
+# cannot use Client ID Metadata Documents. Off by default; some clients prefer DCR
+# whenever it is advertised. Uncomment to advertise /oauth/register locally.
+# OAUTH_DCR_ENABLED = "true"
+# RATE_LIMIT_DCR_MAX = "10"
+
 # Secrets (set via: wrangler secret put <NAME>):
 # JWT_SECRET
 # CF_ACCESS_TEAM_DOMAIN  (override here or via secret)

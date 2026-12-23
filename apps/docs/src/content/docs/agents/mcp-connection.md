@@ -193,7 +193,8 @@ holds the token in plain text.
 ```
 
 Cursor's sign-in with Projektor is untested: Projektor registers clients through
-Client ID Metadata Documents, not dynamic client registration, so use a token here.
+Client ID Metadata Documents by default. Dynamic client registration is opt-in
+(`OAUTH_DCR_ENABLED`); unless the operator enabled it, use a token here.
 
 ### Any other MCP client
 
@@ -300,9 +301,13 @@ instance still serves `pk_` tokens but cannot complete a sign-in. Details are in
 - `/.well-known/*` in `run_worker_first`, so discovery reaches the Worker instead of the
   site's HTML shell.
 - The `global_fetch_strictly_public` and `cache_option_enabled` compatibility flags.
+- For older clients that cannot use CIMD, optionally set `OAUTH_DCR_ENABLED=true`.
+  This advertises `/oauth/register`; it is off by default and needs its own
+  Cloudflare Access bypass when Access is in front of the Worker.
 
 Behind Cloudflare Access, `/.well-known/*` and `/oauth/token` must **bypass** Access, and
-`/oauth/authorize` must stay **protected**: see
+`/oauth/register` must too if it is enabled, while `/oauth/authorize` must stay
+**protected**: see
 [Deploying → Cloudflare Access carve-outs for OAuth](/projektor/guides/deploying/#6-cloudflare-access-carve-outs-for-oauth).
 
 ## Local development
