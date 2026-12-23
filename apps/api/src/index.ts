@@ -22,10 +22,13 @@ import {
 	workspaceMiddleware,
 } from "./middleware/workspace";
 import {
+	clientRegistrationRateLimited,
 	createOAuthProvider,
+	isClientRegistrationEnabled,
 	isOAuthAccessToken,
 	isOAuthProviderPath,
 	oauthApi,
+	REGISTER_ENDPOINT,
 	tokenEndpointRateLimited,
 } from "./oauth/provider";
 import { buildOpenApi } from "./openapi";
@@ -1030,10 +1033,25 @@ export async function purgeAllWorkspacesExpiredWikiPages(env: Env): Promise<void
 // the provider's own `<userId>:<grantId>:<secret>` shape leaves every other credential
 // on exactly the path it takes today.
 const oauthProvider = createOAuthProvider(app as unknown as ExportedHandler<Env>);
+// Built separately so the registration route exists only for an opted-in request;
+// the default provider has no registration endpoint at all.
+const oauthRegistrationProvider = createOAuthProvider(app as unknown as ExportedHandler<Env>, {
+	clientRegistration: true,
+});
 
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 		const { pathname } = new URL(request.url);
+		if (pathname === REGISTER_ENDPOINT) {
+			if (!isClientRegistrationEnabled(env)) {
+				// Not advertised and not served. Answer JSON rather than letting the
+				// request fall through to the SPA catch-all, which would report a
+				// 200 HTML success to a client expecting OAuth JSON.
+				return Response.json({ error: "Not Found" }, { status: 404 });
+			}
+			const limited = await clientRegistrationRateLimited(request, env);
+			return limited ?? oauthRegistrationProvider.fetch(request, env, ctx);
+		}
 		if (isOAuthProviderPath(pathname)) {
 			// The token endpoint is served by the provider and never reaches Hono, so the
 			// /oauth/* limiter mounted above does not cover it. It is unauthenticated by

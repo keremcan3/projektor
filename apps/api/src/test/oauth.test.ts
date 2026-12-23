@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import type { Env } from "@projektor/types";
-import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { purgeExpiredOAuthData } from "../index";
 import { provideOAuthHelpers } from "../lib/oauth-helpers";
 import { resetAuthCachesForTests } from "../middleware/auth";
@@ -186,22 +186,21 @@ type TokenResponse = {
 	scope?: string;
 };
 
-/** Consent and exchange in one go — the whole flow a connector performs. */
-async function connect(opts: {
+/** Consent and exchange for an already-known client ID. */
+async function connectWithClientId(opts: {
 	email: string;
 	workspaceId: string;
+	clientId: string;
 	scope?: string;
-	redirectUris?: string[];
 	redirectUri?: string;
 }): Promise<{ tokens: TokenResponse; clientId: string; resource: string }> {
 	const jwt = await accessJwt(opts.email);
-	const { clientId } = await seedOAuthClient(opts.redirectUris);
 	const { verifier, challenge } = await pkce();
 	const resource = `${HOST}/mcp/${opts.workspaceId}`;
 
 	const consentPage = await SELF.fetch(
 		authorizeUrl({
-			clientId,
+			clientId: opts.clientId,
 			resource,
 			scope: opts.scope,
 			challenge,
@@ -221,12 +220,30 @@ async function connect(opts: {
 		grant_type: "authorization_code",
 		code: code as string,
 		redirect_uri: opts.redirectUri ?? CLIENT_REDIRECT,
-		client_id: clientId,
+		client_id: opts.clientId,
 		code_verifier: verifier,
 		resource,
 	});
 	expect(res.status).toBe(200);
-	return { tokens: await res.json<TokenResponse>(), clientId, resource };
+	return { tokens: await res.json<TokenResponse>(), clientId: opts.clientId, resource };
+}
+
+/** Consent and exchange in one go — the whole flow a connector performs. */
+async function connect(opts: {
+	email: string;
+	workspaceId: string;
+	scope?: string;
+	redirectUris?: string[];
+	redirectUri?: string;
+}): Promise<{ tokens: TokenResponse; clientId: string; resource: string }> {
+	const { clientId } = await seedOAuthClient(opts.redirectUris);
+	return connectWithClientId({
+		email: opts.email,
+		workspaceId: opts.workspaceId,
+		clientId,
+		scope: opts.scope,
+		redirectUri: opts.redirectUri,
+	});
 }
 
 function mcpCall(workspaceId: string, token: string, name: string, args: unknown = {}) {
@@ -242,9 +259,57 @@ function mcpCall(workspaceId: string, token: string, name: string, args: unknown
 	});
 }
 
+type RegistrationResponse = {
+	client_id: string;
+	redirect_uris: string[];
+	client_name?: string;
+	token_endpoint_auth_method: string;
+	client_secret?: string;
+	access_token?: string;
+};
+
+function publicClientMetadata(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		client_name: "Registered Test Client",
+		redirect_uris: [CLIENT_REDIRECT],
+		grant_types: ["authorization_code", "refresh_token"],
+		response_types: ["code"],
+		token_endpoint_auth_method: "none",
+		...overrides,
+	};
+}
+
+async function registerClient(metadata: Record<string, unknown>, ip?: string): Promise<Response> {
+	return SELF.fetch(`${HOST}/oauth/register`, {
+		method: "POST",
+		headers: {
+			"CF-Connecting-IP": ip ?? `198.51.100.${Math.floor(Math.random() * 250) + 1}`,
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify(metadata),
+	});
+}
+
+async function kvKeys(prefix: string): Promise<string[]> {
+	const names: string[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await env.OAUTH_KV.list({ prefix, cursor });
+		names.push(...page.keys.map((key) => key.name));
+		cursor = page.list_complete ? undefined : page.cursor;
+	} while (cursor);
+	return names.sort();
+}
+
 beforeEach(async () => {
 	clientIp = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
 	await installAccessKeys();
+});
+
+afterEach(() => {
+	env.OAUTH_DCR_ENABLED = undefined as unknown as string;
+	env.RATE_LIMIT_DCR_MAX = undefined as unknown as string;
+	vi.unstubAllGlobals();
 });
 
 describe("PROJ-1214: a grant stays in the workspace it was consented for", () => {
@@ -1331,5 +1396,217 @@ describe("PROJ-1232: removing a member revokes their grants for that workspace",
 		);
 
 		expect(removed.status).toBe(409);
+	});
+});
+
+describe("opt-in RFC 7591 dynamic client registration", () => {
+	it("is off by default: the endpoint is not served and stores no client", async () => {
+		const clientsBefore = await kvKeys("client:");
+		const res = await registerClient(publicClientMetadata());
+
+		expect(res.status).toBe(404);
+		expect(res.headers.get("Content-Type")).toContain("application/json");
+		expect(await res.json()).toEqual({ error: "Not Found" });
+		expect(await kvKeys("client:")).toEqual(clientsBefore);
+	});
+
+	it("registers a public client and lets it complete consent and PKCE", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		const workspace = await seedWorkspace();
+		const user = await seedUser(`dcr-${crypto.randomUUID().slice(0, 8)}@example.com`);
+		await seedMember(workspace.id, user.id, "member");
+
+		const res = await registerClient(publicClientMetadata());
+		expect(res.status).toBe(201);
+		const registered = await res.json<RegistrationResponse>();
+		expect(registered.client_id).toBeTruthy();
+		expect(registered.redirect_uris).toEqual([CLIENT_REDIRECT]);
+		expect(registered.token_endpoint_auth_method).toBe("none");
+		expect(registered).not.toHaveProperty("client_secret");
+		expect(registered).not.toHaveProperty("access_token");
+
+		const { tokens } = await connectWithClientId({
+			email: user.email,
+			workspaceId: workspace.id,
+			clientId: registered.client_id,
+		});
+		const listed = await mcpCall(workspace.id, tokens.access_token, "list_workspaces");
+		expect(listed.status).toBe(200);
+	});
+
+	it("does not grant workspace access or create a grant", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		const workspace = await seedWorkspace();
+		const grantsBefore = await kvKeys("grant:");
+
+		const res = await registerClient(publicClientMetadata());
+		expect(res.status).toBe(201);
+		const registered = await res.json<RegistrationResponse>();
+		expect(registered).not.toHaveProperty("access_token");
+		expect(await kvKeys("grant:")).toEqual(grantsBefore);
+
+		const denied = await SELF.fetch(`${HOST}/mcp/${workspace.id}`, {
+			headers: { Authorization: `Bearer ${registered.client_id}` },
+		});
+		expect(denied.status).toBe(401);
+	});
+
+	it("still requires a signed-in human and PKCE S256 for a registered client", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		const workspace = await seedWorkspace();
+		const user = await seedUser(`dcr-consent-${crypto.randomUUID().slice(0, 8)}@example.com`);
+		await seedMember(workspace.id, user.id, "member");
+
+		const res = await registerClient(publicClientMetadata());
+		const registered = await res.json<RegistrationResponse>();
+		const { challenge } = await pkce();
+		const resource = `${HOST}/mcp/${workspace.id}`;
+
+		const anonymous = await SELF.fetch(
+			authorizeUrl({ clientId: registered.client_id, challenge, resource }),
+			{ headers: browserHeaders() }
+		);
+		expect(anonymous.status).toBe(401);
+
+		const jwt = await accessJwt(user.email);
+		const withoutMethod = new URL(
+			authorizeUrl({ clientId: registered.client_id, challenge, resource })
+		);
+		withoutMethod.searchParams.delete("code_challenge_method");
+		const downgrade = await SELF.fetch(withoutMethod.toString(), {
+			headers: browserHeaders({ "Cf-Access-Jwt-Assertion": jwt }),
+			redirect: "manual",
+		});
+		expect(downgrade.status).toBe(302);
+		expect(new URL(downgrade.headers.get("Location") as string).searchParams.get("error")).toBe(
+			"invalid_request"
+		);
+	});
+
+	it("accepts only public client registrations matching the advertised method", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		for (const method of ["client_secret_basic", "client_secret_post"]) {
+			const res = await registerClient(
+				publicClientMetadata({ token_endpoint_auth_method: method })
+			);
+			expect(res.status, method).toBe(400);
+			expect(await res.json()).toMatchObject({ error: "invalid_client_metadata" });
+		}
+
+		const omitted = publicClientMetadata();
+		delete omitted.token_endpoint_auth_method;
+		const missing = await registerClient(omitted);
+		expect(missing.status).toBe(400);
+		expect(await missing.json()).toMatchObject({ error: "invalid_client_metadata" });
+
+		const accepted = await registerClient({
+			...omitted,
+			token_endpoint_auth_methods_supported: ["none"],
+		});
+		expect(accepted.status).toBe(201);
+		expect((await accepted.json<RegistrationResponse>()).token_endpoint_auth_method).toBe("none");
+	});
+
+	it("validates redirect URIs", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		for (const bad of ["javascript:alert(1)", "data:text/html,boom", "not-a-uri"]) {
+			const res = await registerClient(publicClientMetadata({ redirect_uris: [bad] }));
+			expect(res.status, bad).toBe(400);
+			expect(await res.json()).toMatchObject({ error: "invalid_client_metadata" });
+		}
+
+		const empty = await registerClient(publicClientMetadata({ redirect_uris: [] }));
+		expect(empty.status).toBe(400);
+
+		for (const good of [
+			"https://client.example.com/callback",
+			"http://127.0.0.1:8765/callback",
+			"http://localhost:9000/cb",
+		]) {
+			const res = await registerClient(publicClientMetadata({ redirect_uris: [good] }));
+			expect(res.status, good).toBe(201);
+		}
+	});
+
+	it("rate-limits registrations per IP", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		env.RATE_LIMIT_DCR_MAX = "3";
+		const ip = "203.0.113.240";
+
+		for (let i = 0; i < 3; i++) {
+			expect((await registerClient(publicClientMetadata(), ip)).status, `request ${i + 1}`).toBe(
+				201
+			);
+		}
+		const limited = await registerClient(publicClientMetadata(), ip);
+		expect(limited.status).toBe(429);
+		expect(limited.headers.get("Retry-After")).toBeTruthy();
+		expect(await limited.json()).toMatchObject({ error: "temporarily_unavailable" });
+	});
+
+	it("expires registered clients so unused records are cleaned up", async () => {
+		env.OAUTH_DCR_ENABLED = "true";
+		const res = await registerClient(publicClientMetadata());
+		const { client_id } = await res.json<RegistrationResponse>();
+
+		const listed = await env.OAUTH_KV.list({ prefix: `client:${client_id}` });
+		const key = listed.keys.find((candidate) => candidate.name === `client:${client_id}`);
+		expect(key?.expiration).toBeDefined();
+		const now = Math.floor(Date.now() / 1000);
+		// The provider's default registration TTL is 90 days; the KV expiration is
+		// what removes a registration nobody used.
+		expect(key?.expiration).toBeGreaterThan(now + 89 * 24 * 60 * 60);
+		expect(key?.expiration).toBeLessThanOrEqual(now + 91 * 24 * 60 * 60);
+	});
+
+	it("keeps existing grants usable when DCR is enabled", async () => {
+		const workspace = await seedWorkspace();
+		const user = await seedUser(`dcr-existing-${crypto.randomUUID().slice(0, 8)}@example.com`);
+		await seedMember(workspace.id, user.id, "member");
+		const { tokens } = await connect({ email: user.email, workspaceId: workspace.id });
+
+		env.OAUTH_DCR_ENABLED = "true";
+		const res = await mcpCall(workspace.id, tokens.access_token, "list_workspaces");
+		expect(res.status).toBe(200);
+	});
+
+	it("keeps a CIMD client working whether DCR is off or on", async () => {
+		const workspace = await seedWorkspace();
+		const user = await seedUser(`dcr-cimd-${crypto.randomUUID().slice(0, 8)}@example.com`);
+		await seedMember(workspace.id, user.id, "member");
+		const cimdUrl = "https://client.example.com/oauth/client-metadata.json";
+		const document = {
+			client_id: cimdUrl,
+			client_name: "CIMD Test Client",
+			redirect_uris: [CLIENT_REDIRECT],
+			grant_types: ["authorization_code", "refresh_token"],
+			response_types: ["code"],
+			token_endpoint_auth_method: "none",
+		};
+		const fetchSpy = vi.fn(async (input: unknown) => {
+			const url =
+				typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+			if (url === cimdUrl) {
+				return new Response(JSON.stringify(document), {
+					status: 200,
+					headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+				});
+			}
+			throw new Error(`unexpected outbound fetch: ${url}`);
+		});
+		vi.stubGlobal("fetch", fetchSpy);
+
+		for (const mode of [undefined, "true"] as const) {
+			env.OAUTH_DCR_ENABLED = mode as unknown as string;
+			// Each authorization flow is two IP-keyed requests and the test limit is 3.
+			clientIp = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
+			const { tokens } = await connectWithClientId({
+				email: user.email,
+				workspaceId: workspace.id,
+				clientId: cimdUrl,
+			});
+			expect(tokens.access_token, `mode: ${String(mode)}`).toBeTruthy();
+		}
+		expect(fetchSpy).toHaveBeenCalled();
 	});
 });

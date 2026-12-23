@@ -1,4 +1,6 @@
 import {
+	type ClientRegistrationCallbackOptions,
+	type ClientRegistrationCallbackResult,
 	getOAuthApi,
 	type OAuthHelpers,
 	OAuthProvider,
@@ -47,8 +49,43 @@ export function isOAuthProviderPath(pathname: string): boolean {
 // advertises `revocation_endpoint` as the same path rather than a separate /oauth/revoke.
 export const TOKEN_ENDPOINT = "/oauth/token";
 export const AUTHORIZE_ENDPOINT = "/oauth/authorize";
+export const REGISTER_ENDPOINT = "/oauth/register";
 
-function providerOptions(app: ExportedHandler<Env>): OAuthProviderOptions<Env> {
+// Matches the truthy-string convention used by PUBLIC_READ_ONLY and
+// WORKSPACE_SUBDOMAIN_ROUTING. Unset, empty or anything else keeps DCR off.
+export function isClientRegistrationEnabled(env: Pick<Env, "OAUTH_DCR_ENABLED">): boolean {
+	return ["true", "1", "yes"].includes(env.OAUTH_DCR_ENABLED?.trim().toLowerCase() ?? "");
+}
+
+// RFC 7591 registration is for public clients only. The authorization server
+// metadata advertises token_endpoint_auth_methods_supported: ["none"], so accepting
+// the RFC default (client_secret_basic) would issue a secret the metadata says the
+// server does not support. A client that leaves the method unset but advertises only
+// "none" as supported still resolves to a public client.
+function publicClientRegistrationOnly({
+	clientMetadata,
+}: ClientRegistrationCallbackOptions): ClientRegistrationCallbackResult | undefined {
+	const method = clientMetadata.token_endpoint_auth_method;
+	const supported = clientMetadata.token_endpoint_auth_methods_supported;
+	const isPublicClient =
+		method === "none" ||
+		(method === undefined &&
+			Array.isArray(supported) &&
+			supported.includes("none") &&
+			!supported.includes("client_secret_basic") &&
+			!supported.includes("client_secret_post"));
+	if (isPublicClient) return undefined;
+	return {
+		code: "invalid_client_metadata",
+		description: 'Only public clients may register (token_endpoint_auth_method "none")',
+		status: 400,
+	};
+}
+
+function providerOptions(
+	app: ExportedHandler<Env>,
+	options: { clientRegistration?: boolean } = {}
+): OAuthProviderOptions<Env> {
 	return {
 		// Only reached for requests index.ts has already identified as carrying an
 		// OAuth access token; see isOAuthAccessToken above.
@@ -63,11 +100,22 @@ function providerOptions(app: ExportedHandler<Env>): OAuthProviderOptions<Env> {
 		tokenEndpoint: TOKEN_ENDPOINT,
 		clientIdMetadataDocumentEnabled: true,
 		scopesSupported: [...OAUTH_SCOPES_SUPPORTED],
+		// Only configured when OAUTH_DCR_ENABLED is on, so the provider itself has no
+		// registration route to reach in the default configuration.
+		...(options.clientRegistration
+			? {
+					clientRegistrationEndpoint: REGISTER_ENDPOINT,
+					clientRegistrationCallback: publicClientRegistrationOnly,
+				}
+			: {}),
 	};
 }
 
-export function createOAuthProvider(app: ExportedHandler<Env>) {
-	return new OAuthProvider<Env>(providerOptions(app));
+export function createOAuthProvider(
+	app: ExportedHandler<Env>,
+	options: { clientRegistration?: boolean } = {}
+) {
+	return new OAuthProvider<Env>(providerOptions(app, options));
 }
 
 // Read/write access to grants from a normal Hono route (PROJ-659: Settings lists and
@@ -86,6 +134,32 @@ export function oauthApi(env: Env): OAuthHelpers {
 	return getOAuthApi(providerOptions(HANDLER_UNUSED_HERE), env);
 }
 
+async function endpointRateLimited(
+	request: Request,
+	env: Env,
+	options: { bucket: string; limit: number; error: string; errorDescription: string }
+): Promise<Response | null> {
+	const ip = request.headers.get("CF-Connecting-IP") ?? "127.0.0.1";
+	const windowSecs = parseInt(env.RATE_LIMIT_WINDOW_SECS ?? "60", 10);
+
+	let count: number;
+	try {
+		count = await bumpRateCounter(env, `oauth-${options.bucket}:${ip}`, windowSecs);
+	} catch (err) {
+		console.error("oauth rate-limit counter unavailable, failing open", {
+			bucket: options.bucket,
+			err: String(err),
+		});
+		return null;
+	}
+	if (count <= options.limit) return null;
+
+	return Response.json(
+		{ error: options.error, error_description: options.errorDescription },
+		{ status: 429, headers: { "Retry-After": String(windowSecs) } }
+	);
+}
+
 /**
  * IP-keyed bound on the token endpoint, which the provider serves itself and which
  * therefore never passes through Hono's rateLimitMiddleware.
@@ -102,24 +176,29 @@ export async function tokenEndpointRateLimited(
 	env: Env
 ): Promise<Response | null> {
 	if (new URL(request.url).pathname !== TOKEN_ENDPOINT) return null;
+	return endpointRateLimited(request, env, {
+		bucket: "token",
+		limit: parseInt(env.RATE_LIMIT_AUTH_MAX ?? "300", 10),
+		error: "slow_down",
+		errorDescription: "Too many token requests",
+	});
+}
 
-	const ip = request.headers.get("CF-Connecting-IP") ?? "127.0.0.1";
-	const windowSecs = parseInt(env.RATE_LIMIT_WINDOW_SECS ?? "60", 10);
-	const limit = parseInt(env.RATE_LIMIT_AUTH_MAX ?? "300", 10);
-
-	let count: number;
-	try {
-		count = await bumpRateCounter(env, `oauth-token:${ip}`, windowSecs);
-	} catch (err) {
-		console.error("oauth token rate-limit counter unavailable, failing open", {
-			err: String(err),
-		});
-		return null;
-	}
-	if (count <= limit) return null;
-
-	return Response.json(
-		{ error: "slow_down", error_description: "Too many token requests" },
-		{ status: 429, headers: { "Retry-After": String(windowSecs) } }
-	);
+/**
+ * IP-keyed bound on client registration. The endpoint is unauthenticated and writes
+ * to OAUTH_KV, so it gets a tighter, dedicated bucket; non-POST requests are left to
+ * the provider's own 405/OPTIONS handling.
+ */
+export async function clientRegistrationRateLimited(
+	request: Request,
+	env: Env
+): Promise<Response | null> {
+	if (request.method !== "POST") return null;
+	if (new URL(request.url).pathname !== REGISTER_ENDPOINT) return null;
+	return endpointRateLimited(request, env, {
+		bucket: "register",
+		limit: parseInt(env.RATE_LIMIT_DCR_MAX ?? "10", 10),
+		error: "temporarily_unavailable",
+		errorDescription: "Too many client registration requests",
+	});
 }

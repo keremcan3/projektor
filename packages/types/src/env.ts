@@ -64,6 +64,16 @@ export interface Env {
 	// Independent of whether CF Access is configured. Honored truthy values
 	// (case-insensitive, whitespace-trimmed): "true", "1", "yes".
 	PUBLIC_READ_ONLY?: string;
+	// Opt-in RFC 7591 dynamic client registration for older MCP clients that cannot
+	// use Client ID Metadata Documents. Off by default: advertising a
+	// `registration_endpoint` can make some clients prefer DCR over CIMD, so an
+	// operator turns it on deliberately. Honored truthy values (case-insensitive,
+	// whitespace-trimmed): "true", "1", "yes".
+	OAUTH_DCR_ENABLED?: string;
+	// Client registration requests per IP per window when DCR is enabled (default 10).
+	// Registration writes to OAUTH_KV, so this is tighter than the general
+	// unauthenticated request limit.
+	RATE_LIMIT_DCR_MAX?: string;
 	// Optional: opt-in real-time WebSocket hub (Durable Objects). Omitted for
 	// free-tier/1-click deployments; present when opt-in real-time features are enabled.
 	WORKSPACE_HUB?: DurableObjectNamespace;
