@@ -1,7 +1,7 @@
 {
   "initial": {
     "AccessPending.js": 749,
-    "AccountMenu.js": 2033,
+    "AccountMenu.js": 3332,
     "api-client.js": 1229,
     "Badge.js": 165,
     "Base.astro_astro_type_script_index_0_lang.js": 565,
@@ -39,7 +39,7 @@
     "issue-ref.js": 145,
     "issue-render-helpers.js": 4030,
     "issue-url.js": 282,
-    "IssueDetail.js": 12651,
+    "IssueDetail.js": 14430,
     "IssueList.js": 15513,
     "jsxRuntime.module.js": 300,
     "LazyMarkdownEditor.js": 825,
@@ -49,6 +49,7 @@
     "MetricsDashboard.js": 7693,
     "MultiSelect.js": 2537,
     "MyIssues.js": 1493,
+    "NotificationSettings.js": 2807,
     "OfflineBanner.js": 377,
     "PageHeader.js": 382,
     "paginate.js": 573,
@@ -64,6 +65,7 @@
     "ProjectNav.js": 2532,
     "public-viewer.js": 267,
     "PublicShareLink.js": 1036,
+    "push.js": 1382,
     "QuickCapture.js": 1303,
     "ResourceLimits.js": 1491,
     "rolldown-runtime.js": 448,
@@ -78,6 +80,7 @@
     "TagPicker.js": 1209,
     "TokenManager.js": 3918,
     "urls.js": 94,
+    "use-live.js": 2552,
     "WikiPage.js": 18449,
     "workspace.js": 155
   },
@@ -184,6 +187,6 @@
     "xychartDiagram-ELKLHX3M.js": 11658
   },
   "api": {
-    "worker.js": 471883
+    "worker.js": 490055
   }
 }
