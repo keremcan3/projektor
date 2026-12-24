@@ -1,5 +1,6 @@
 import type { Dispatch, StateUpdater } from "preact/hooks";
 import { useRef, useState } from "preact/hooks";
+import { matchesIssueUpdate, suppressLiveEcho } from "../../lib/live";
 import { apiFetch } from "../../utils/api-client";
 import {
 	type AssigneeRef,
@@ -45,6 +46,9 @@ export function useIssueMutations(
 		);
 
 		setUpdatingId(issueId);
+		const releaseEcho = suppressLiveEcho((event) =>
+			matchesIssueUpdate(event, issueId, { statusId })
+		);
 		try {
 			await apiFetch(`/api/issues/${issueId}`, {
 				method: "PATCH",
@@ -52,6 +56,7 @@ export function useIssueMutations(
 				body: { statusId },
 			});
 		} catch (e) {
+			releaseEcho();
 			setUpdateError(`Status update failed: ${String(e)}`);
 			// Revert by refetching authoritative data
 			await fetchIssues();
@@ -68,6 +73,9 @@ export function useIssueMutations(
 		setIssues((prev) => prev.map((i) => (i.id === issueId ? { ...i, priority } : i)));
 
 		setUpdatingPriorityId(issueId);
+		const releaseEcho = suppressLiveEcho((event) =>
+			matchesIssueUpdate(event, issueId, { priority })
+		);
 		try {
 			await apiFetch(`/api/issues/${issueId}`, {
 				method: "PATCH",
@@ -75,6 +83,7 @@ export function useIssueMutations(
 				body: { priority },
 			});
 		} catch (e) {
+			releaseEcho();
 			setUpdateError(`Priority update failed: ${String(e)}`);
 			await fetchIssues();
 		} finally {
@@ -107,13 +116,16 @@ export function useIssueMutations(
 		let next: string[] | null = ids;
 		while (next) {
 			pending.set(issueId, null);
+			const payload = { assigneeIds: next };
+			const releaseEcho = suppressLiveEcho((event) => matchesIssueUpdate(event, issueId, payload));
 			try {
 				await apiFetch(`/api/issues/${issueId}`, {
 					method: "PATCH",
 					workspaceSlug,
-					body: { assigneeIds: next },
+					body: payload,
 				});
 			} catch (e) {
+				releaseEcho();
 				setUpdateError(`Assignee update failed: ${String(e)}`);
 				await fetchIssues();
 			}
@@ -137,6 +149,13 @@ export function useIssueMutations(
 			return localRank(prev, issueId, target) ?? previous;
 		});
 		const send = async () => {
+			// The rank PATCH answers with a new rank the event also carries; this is our
+			// echo, so the board's optimistic reorder does not need a reread.
+			const releaseEcho = suppressLiveEcho((event) => {
+				if (event.type !== "issue.updated") return false;
+				const data = event.data as { id?: unknown; updates?: Record<string, unknown> } | null;
+				return data?.id === issueId && !!data.updates && "rank" in data.updates;
+			});
 			try {
 				const res = await apiFetch<{ rank: string }>(`/api/issues/${issueId}/rank`, {
 					method: "POST",
@@ -145,6 +164,7 @@ export function useIssueMutations(
 				});
 				setRank(issueId, () => res.rank);
 			} catch (e) {
+				releaseEcho();
 				setUpdateError(`Reorder failed: ${String(e)}`);
 				setRank(issueId, () => previous);
 			}
