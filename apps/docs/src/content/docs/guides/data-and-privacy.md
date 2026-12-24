@@ -8,8 +8,8 @@ sidebar:
 
 All of your data lives in your own Cloudflare account. The code ships no telemetry, no
 third-party analytics and no update check. The Worker makes outbound requests only to
-verify sign-ins, to build link previews, and, if you turn it on, to read your own MCP
-usage metrics.
+verify sign-ins, to build link previews, to deliver opt-in browser notifications to the
+browser's push service, and, if you turn it on, to read your own MCP usage metrics.
 
 ## What lives where
 
@@ -20,7 +20,8 @@ usage metrics.
 | Agent sessions, leases, file claims | D1 | yours |
 | Auth sessions, OAuth state, caches | KV | yours |
 | Attachments | R2 | yours |
-| Rate-limit counters, live-update connections | Durable Objects | yours |
+| Rate-limit and notification-coalescing counters, live-update connections | Durable Objects | yours |
+| Browser push subscriptions and project notification preferences | D1 | yours |
 | MCP tool-call metrics (optional) | Analytics Engine | yours |
 
 ## What leaves the Worker
@@ -36,6 +37,13 @@ usage metrics.
 - **Your own MCP usage metrics, if you set them up.** With the optional Analytics Engine
   dataset configured, `get_tool_usage` reads it back through the Cloudflare API, using a
   token you supply ([deploying](/projektor/guides/deploying/)).
+- **Opt-in browser notifications.** If someone enables notifications on a device for a
+  project, the Worker sends an encrypted Web Push message to that browser's push service
+  (the browser vendor's endpoint). The push service sees the endpoint, delivery timing and
+  ciphertext; the notification itself carries only a generic activity category and a
+  same-origin issue route, never the issue title, project, actor or comment. Only the
+  device subscription and project switch are stored; Projektor keeps no notification
+  content or history, and a notification click re-checks access before showing the issue.
 - **Cloudflare's own platform logs and metrics.** Cloudflare operates the Worker, so it
   sees request metadata the way any infrastructure provider does. That is governed by
   your Cloudflare settings. Projektor does not add a second vendor.

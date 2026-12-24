@@ -227,6 +227,12 @@ overhead. **Keep the `v1` migration even if you leave the binding out**, and kee
 above the rate limiter's `v2` (below): wrangler only applies migrations after the last
 tag it deployed, so a `v1` added after `v2` is skipped and WorkspaceHub is never created.
 
+The browser app connects to the same-origin `/api/realtime?workspace=<slug>` endpoint
+(a WebSocket handshake cannot send `X-Workspace-Slug`). A browser upgrade with a foreign
+`Origin` header is refused; if a separate browser dashboard should use the socket, list
+its origin in `CORS_ALLOWED_ORIGINS`. Non-browser clients that send no `Origin` can keep
+using `/api/workspaces/:slug/realtime` as before.
+
 ### 7a. Rate limiter (required)
 
 Request rate limits are counted in the `RateLimiter` Durable Object, one object per API
@@ -307,6 +313,52 @@ FROM projektor_mcp_usage
 WHERE timestamp > NOW() - INTERVAL '7' DAY
 GROUP BY tool ORDER BY calls DESC
 ```
+
+### 7c. Browser notifications (Web Push, optional)
+
+The web app's live project views use the `WorkspaceHub` above through the same-origin
+`/api/realtime?workspace=<slug>` endpoint and need no extra configuration. It can also
+offer opt-in browser notifications for assignments and replies. That feature needs a
+VAPID key pair and a contact subject; it stays off unless all three settings are valid.
+
+Generate a P-256 VAPID pair (base64url public key, base64url 32-byte private scalar):
+
+```bash
+node --input-type=module -e '
+const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+console.log("WEB_PUSH_PUBLIC_KEY=" + Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url"));
+console.log("WEB_PUSH_PRIVATE_KEY=" + (await crypto.subtle.exportKey("jwk", pair.privateKey)).d);
+'
+```
+
+Keep the public key and a `mailto:` (or `https:`) contact as runtime vars and the private
+key as a Worker secret:
+
+```toml
+[vars]
+WEB_PUSH_PUBLIC_KEY = "REPLACE_WITH_BASE64URL_VAPID_PUBLIC_KEY"
+WEB_PUSH_SUBJECT = "mailto:REPLACE_WITH_YOUR_EMAIL"
+```
+
+```bash
+wrangler secret put WEB_PUSH_PRIVATE_KEY
+```
+
+The feature request only arrives from a user action in **Settings → Notifications**.
+Each browser/device gets its own subscription and each project has an on/off switch.
+Subscriptions expire when the browser or push service retires them; logout and account
+switching remove the device association. Notification text is fixed and generic (no
+issue title, project, actor, comment or identifier), and a click rechecks access.
+Repeated notifications for the same person and issue are coalesced for about a minute,
+and repeated browser notifications for the same issue replace rather than stack. Each
+account can register up to eight browser devices; a subscription that cannot be verified
+as belonging to the signed-in account is removed from the browser, so a shared browser
+does not keep the previous person's notifications.
+Existing subscriptions use the same key pair, so keep it stable — rotating it makes
+everyone subscribe again. Supported browsers expose the Push API; on iOS and iPadOS the
+app must be added to the Home Screen first. No extra push provider or Cloudflare
+binding is required; the browser's own push service carries the encrypted message.
+See [Where your data lives](/projektor/guides/data-and-privacy/) for what that service sees.
 
 ### 8. Deploy
 
