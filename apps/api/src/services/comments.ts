@@ -10,6 +10,7 @@ import { type AccessMode, assertProjectAccess } from "./access";
 import { type ActionAttribution, resolveActionAttribution } from "./attribution";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { resolveIssueIdParam } from "./issue-ref";
+import { notifyIssueReply } from "./push";
 import { broadcastWorkspaceEvent } from "./realtime";
 import type { ServiceCtx } from "./types";
 
@@ -114,6 +115,9 @@ export async function addComment(ctx: ServiceCtx, input: unknown): Promise<{ id:
 		projectId,
 		data: { id, issueId, authorId: ctx.userId },
 	});
+	// RFC #613: a new reply may notify participants who opted in to Web Push for this
+	// project; the actor is excluded and access/preferences are re-checked at send time.
+	await notifyIssueReply(ctx, { projectId, issueId, actorId: ctx.userId });
 
 	return { id };
 }

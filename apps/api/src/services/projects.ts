@@ -519,6 +519,7 @@ const PROJECT_CLEANUP_SQL: readonly string[] = [
 	"DELETE FROM group_project_grants WHERE project_id = ?1",
 	"DELETE FROM project_access_grants WHERE project_id = ?1",
 	"DELETE FROM project_views WHERE project_id = ?1 AND workspace_id = ?2",
+	"DELETE FROM push_project_preferences WHERE project_id = ?1 AND workspace_id = ?2",
 	"DELETE FROM feedback WHERE project_id = ?1 AND workspace_id = ?2",
 	"DELETE FROM feedback_sources WHERE project_id = ?1 AND workspace_id = ?2",
 	"DELETE FROM custom_field_definitions WHERE project_id = ?1 AND workspace_id = ?2",

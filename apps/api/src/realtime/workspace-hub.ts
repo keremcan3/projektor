@@ -15,6 +15,10 @@ export interface SocketAttachment {
 	subscribedAt: number;
 	snapshotAt: number;
 	filters?: SubscriptionFilters;
+	// RFC #613: the issue this tab is actively reading, and when it said so. Only a hint
+	// for Web Push suppression — never access control. Stale values lapse after the TTL.
+	focusIssueId?: string | null;
+	focusAt?: number | null;
 	// The API token that opened the socket; null for a browser session. Absent on sockets
 	// attached before this was recorded, whose credential is therefore unknown.
 	credential?: { tokenId: string; expiresAt: number | null } | null;
@@ -33,6 +37,25 @@ const INTERNAL_TOKEN_ID_HEADER = "X-Internal-Token-Id";
 // How long a visibility/role snapshot is trusted on a hibernated socket before
 // it is refreshed from D1. Bounds stale access after admin demotion or removal.
 const SNAPSHOT_TTL_SECONDS = 300;
+
+// RFC #613: a focus report is only trusted for this long. Focus is event-driven (focus,
+// blur, visibility, navigation), not a heartbeat, so a tab that crashes leaves a hint
+// that expires instead of suppressing notifications forever.
+const FOCUS_TTL_SECONDS = 600;
+
+// Abuse bounds for the optional hub. A browser holds one socket per tab; these caps
+// keep a single account or workspace from opening unbounded connections.
+const MAX_SOCKETS_PER_USER = 20;
+const MAX_SOCKETS_PER_WORKSPACE = 200;
+
+const ISSUE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function jsonResponse(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
 
 function isWorkspaceAdmin(role: Role | undefined): boolean {
 	return role === "owner" || role === "admin";
@@ -75,14 +98,9 @@ export class WorkspaceHub {
 			try {
 				const event = (await request.json()) as RealtimeEvent;
 				const result = await this.broadcast(event);
-				return new Response(JSON.stringify(result), {
-					headers: { "Content-Type": "application/json" },
-				});
+				return jsonResponse(result);
 			} catch {
-				return new Response(JSON.stringify({ error: "Invalid broadcast payload" }), {
-					status: 400,
-					headers: { "Content-Type": "application/json" },
-				});
+				return jsonResponse({ error: "Invalid broadcast payload" }, 400);
 			}
 		}
 
@@ -90,6 +108,25 @@ export class WorkspaceHub {
 		if (url.pathname === "/revalidate" && request.method === "POST") {
 			await this.serialize(() => this.revalidate());
 			return new Response(null, { status: 204 });
+		}
+
+		// RFC #613: internal focus query for the push sender. Never reachable through the
+		// public realtime route (which forwards GET upgrades only).
+		if (url.pathname === "/presence" && request.method === "POST") {
+			try {
+				const payload = (await request.json()) as { userId?: unknown; issueId?: unknown };
+				if (
+					typeof payload.userId !== "string" ||
+					payload.userId.length === 0 ||
+					typeof payload.issueId !== "string" ||
+					payload.issueId.length === 0
+				) {
+					return jsonResponse({ error: "Invalid presence payload" }, 400);
+				}
+				return jsonResponse(this.presence(payload.userId, payload.issueId));
+			} catch {
+				return jsonResponse({ error: "Invalid presence payload" }, 400);
+			}
 		}
 
 		const upgradeHeader = request.headers.get("Upgrade");
@@ -135,6 +172,16 @@ export class WorkspaceHub {
 			credential = { tokenId: identity.tokenId, expiresAt };
 		}
 
+		const existing = this.ctx.getWebSockets();
+		let userSockets = 0;
+		for (const socket of existing) {
+			const attachment = socket.deserializeAttachment() as SocketAttachment | null;
+			if (attachment?.userId === identity.userId) userSockets++;
+		}
+		if (userSockets >= MAX_SOCKETS_PER_USER || existing.length >= MAX_SOCKETS_PER_WORKSPACE) {
+			return new Response("Too many realtime connections", { status: 429 });
+		}
+
 		const pair = new WebSocketPair();
 		const [client, server] = Object.values(pair);
 
@@ -148,6 +195,8 @@ export class WorkspaceHub {
 			visibleProjectIds: access.projectIds,
 			subscribedAt: now,
 			snapshotAt: now,
+			focusIssueId: null,
+			focusAt: null,
 			credential,
 		};
 		server.serializeAttachment(initialAttachment);
@@ -225,6 +274,38 @@ export class WorkspaceHub {
 		return Math.floor(Date.now() / 1000) - attachment.snapshotAt > SNAPSHOT_TTL_SECONDS;
 	}
 
+	private readingIssue(attachment: SocketAttachment, issueId: string): boolean {
+		if (attachment.focusIssueId !== issueId) return false;
+		const focusAt = attachment.focusAt ?? 0;
+		if (focusAt <= 0) return false;
+		return Math.floor(Date.now() / 1000) - focusAt <= FOCUS_TTL_SECONDS;
+	}
+
+	/** RFC #613: is any of this user's sockets in this workspace focused on the issue? */
+	private presence(userId: string, issueId: string): { reading: boolean } {
+		for (const socket of this.ctx.getWebSockets()) {
+			try {
+				const attachment = socket.deserializeAttachment() as SocketAttachment | null;
+				if (!attachment || attachment.userId !== userId) continue;
+				if (this.readingIssue(attachment, issueId)) return { reading: true };
+			} catch {
+				// A socket whose attachment cannot be read cannot be reading the issue.
+			}
+		}
+		return { reading: false };
+	}
+
+	private clearFocus(ws: WebSocket): void {
+		try {
+			const attachment = ws.deserializeAttachment() as SocketAttachment | null;
+			if (attachment && (attachment.focusIssueId || attachment.focusAt)) {
+				ws.serializeAttachment({ ...attachment, focusIssueId: null, focusAt: null });
+			}
+		} catch {
+			// Socket already closed or attachment unreadable.
+		}
+	}
+
 	webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
 		return this.serialize(() => this.handleMessage(ws, message));
 	}
@@ -237,6 +318,7 @@ export class WorkspaceHub {
 				action?: string;
 				projects?: unknown[];
 				eventTypes?: unknown[];
+				issueId?: unknown;
 			};
 
 			let attachment = ws.deserializeAttachment() as SocketAttachment | null;
@@ -284,6 +366,24 @@ export class WorkspaceHub {
 						timestamp: Math.floor(Date.now() / 1000),
 					})
 				);
+				return;
+			}
+
+			if (data.action === "focus") {
+				// Only a well-formed issue id is stored; focus is a hint, not a permission.
+				if (typeof data.issueId !== "string" || !ISSUE_ID_RE.test(data.issueId)) return;
+				ws.serializeAttachment({
+					...attachment,
+					focusIssueId: data.issueId,
+					focusAt: Math.floor(Date.now() / 1000),
+				});
+				return;
+			}
+
+			if (data.action === "unfocus") {
+				if (attachment.focusIssueId || attachment.focusAt) {
+					ws.serializeAttachment({ ...attachment, focusIssueId: null, focusAt: null });
+				}
 			}
 		} catch {
 			// Ignore malformed client JSON
@@ -296,10 +396,12 @@ export class WorkspaceHub {
 		_reason: string,
 		_wasClean: boolean
 	): Promise<void> {
+		this.clearFocus(ws);
 		ws.close(code, "Closed");
 	}
 
 	async webSocketError(ws: WebSocket, _error: unknown): Promise<void> {
+		this.clearFocus(ws);
 		ws.close(1011, "Internal error");
 	}
 

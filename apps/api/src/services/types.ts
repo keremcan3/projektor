@@ -1,13 +1,19 @@
 import type { AuthInfo, HonoEnv, PluginContext, Role } from "@projektor/types";
 import type { Context } from "hono";
 import { suppliedOAuthHelpers } from "../lib/oauth-helpers";
+import { registerRateLimiter } from "../lib/rate-limit-context";
 import { mcpUsageQuery } from "../lib/usage";
+import { registerWebPushEnv, webPushEnvFrom } from "../lib/web-push";
+import { bumpRateCounter } from "../middleware/rate-limit";
 import { parseFileClaimTtlSeconds } from "./file-claims";
 import { revokeWorkspaceGrants } from "./oauth";
 import { parseEmailSet } from "./provisioning";
 
 // PROJ-889: one context type for REST and MCP — defined in @projektor/types as
 // PluginContext (so MCPTool handlers receive it without casts) and aliased here.
+// RFC #613: raw Web Push settings are attached out-of-band via registerWebPushEnv (a
+// WeakMap in lib/web-push), never as a ctx property — this object is passed to plugin MCP
+// tool handlers, and PROJ-928 forbids raw env/secrets on PluginContext.
 export type ServiceCtx = PluginContext;
 
 export function ctxFromHono(c: Context<HonoEnv>): ServiceCtx {
@@ -17,7 +23,7 @@ export function ctxFromHono(c: Context<HonoEnv>): ServiceCtx {
 	// PROJ-1210: services check ctx.role directly, so clamp it here as well as in access.ts.
 	const role = auth?.method === "public" ? "viewer" : (c.get("role") as Role | undefined);
 	const authKind = c.get("authKind") as "human" | "agent" | undefined;
-	return {
+	const ctx: ServiceCtx = {
 		db: c.env.DB,
 		kv: c.env.KV,
 		r2: c.env.R2,
@@ -44,4 +50,9 @@ export function ctxFromHono(c: Context<HonoEnv>): ServiceCtx {
 				user.email !== undefined && parseEmailSet(c.env.ADMIN_EMAILS).has(user.email.toLowerCase()),
 		},
 	};
+	registerWebPushEnv(ctx, webPushEnvFrom(c.env));
+	// RFC #613: also attach only the narrow RATE_LIMITER bump capability, out-of-band, for
+	// push coalescing — no env/binding becomes a readable ctx property.
+	registerRateLimiter(ctx, (key, windowSecs) => bumpRateCounter(c.env, key, windowSecs));
+	return ctx;
 }

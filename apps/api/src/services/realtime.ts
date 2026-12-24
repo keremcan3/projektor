@@ -46,3 +46,32 @@ export async function broadcastWorkspaceEvent(ctx: ServiceCtx, event: EventInput
 export async function revalidateRealtimeAccess(ctx: HubCtx): Promise<void> {
 	await postToHub(ctx, "/revalidate", { method: "POST" });
 }
+
+const PRESENCE_TIMEOUT_MS = 1000;
+
+/**
+ * RFC #613: asks the hub whether this user has a focused, visible socket reading the
+ * issue. This is only a suppression hint for Web Push — never an authorization check.
+ * Fails open: without WORKSPACE_HUB, a timeout, an error or a malformed answer the
+ * caller gets `false` and delivery continues.
+ */
+export async function isUserReadingEvent(
+	ctx: HubCtx,
+	input: Readonly<{ userId: string; issueId: string }>
+): Promise<boolean> {
+	if (!ctx.workspaceHub) return false;
+	try {
+		const stub = ctx.workspaceHub.get(ctx.workspaceHub.idFromName(ctx.workspaceId));
+		const response = await stub.fetch("http://do/presence", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ userId: input.userId, issueId: input.issueId }),
+			signal: AbortSignal.timeout(PRESENCE_TIMEOUT_MS),
+		});
+		if (!response.ok) return false;
+		const data = (await response.json()) as { reading?: unknown };
+		return data.reading === true;
+	} catch {
+		return false;
+	}
+}

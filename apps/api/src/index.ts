@@ -53,6 +53,7 @@ import { playbooksRouter } from "./routes/playbooks";
 import { projectActivityRouter } from "./routes/project-activity";
 import { projectTagsRouter } from "./routes/project-tags";
 import { projectsRouter, workspaceProjectsRouter } from "./routes/projects";
+import { pushRouter } from "./routes/push";
 import { realtimeRouter } from "./routes/realtime";
 import { resourceLimitsRouter } from "./routes/resource-limits";
 import { shareIssuesRouter, sharePublicRouter, shareWikiRouter } from "./routes/share";
@@ -296,14 +297,19 @@ app.use("/mcp/*", authMiddleware, workspaceMiddleware, mcpRateLimitGate);
 // normally sends, so GET here also accepts `?workspace=` as a resolution fallback (see
 // middleware/workspace.ts). Scoped to GET only; POST/DELETE always go through apiFetch, which
 // already sends the header.
-const allowFilesQueryWorkspaceFallback = async (c: Context<HonoEnv>, next: Next) => {
+//
+// RFC #613: the browser WebSocket upgrade to `/api/realtime` has the same constraint (a
+// WebSocket handshake cannot carry a custom header), so GET there opts into the same
+// `?workspace=` fallback. No other API path accepts it.
+const allowQueryWorkspaceFallbackForGet = async (c: Context<HonoEnv>, next: Next) => {
 	if (c.req.method === "GET") c.set("allowQueryWorkspaceFallback", true);
 	await next();
 };
-app.use("/api/files/*", allowFilesQueryWorkspaceFallback);
+app.use("/api/files/*", allowQueryWorkspaceFallbackForGet);
 // PROJ-1037: the card image is loaded by an <img>, which can't send X-Workspace-Slug,
 // so that one GET path gets the same `?workspace=` fallback as /api/files.
-app.use("/api/link-preview/image", allowFilesQueryWorkspaceFallback);
+app.use("/api/link-preview/image", allowQueryWorkspaceFallbackForGet);
+app.use("/api/realtime", allowQueryWorkspaceFallbackForGet);
 app.use("/api/link-preview/*", authMiddleware, workspaceMiddleware);
 app.use("/api/files/*", authMiddleware, workspaceMiddleware);
 app.use("/api/task-types/*", authMiddleware, workspaceMiddleware);
@@ -320,6 +326,7 @@ app.use("/api/flow-metrics/*", authMiddleware, workspaceMiddleware);
 app.use("/api/admin/*", authMiddleware, workspaceMiddleware);
 app.use("/api/agent-messages/*", authMiddleware, workspaceMiddleware);
 app.use("/api/feedback-sources/*", authMiddleware, workspaceMiddleware);
+app.use("/api/push/*", authMiddleware, workspaceMiddleware);
 // No workspaceMiddleware: the workflow spec is global, not workspace-scoped.
 app.use("/api/workflow/*", authMiddleware);
 app.use("/api/playbooks/*", authMiddleware);
@@ -379,6 +386,7 @@ app.route("/api/agent-messages", agentMessagesRouter);
 app.route("/api/workflow", workflowRouter);
 app.route("/api/playbooks", playbooksRouter);
 app.route("/api/admin", resourceLimitsRouter);
+app.route("/api/push", pushRouter);
 app.route("/api", realtimeRouter);
 
 // PROJ-487 fix-up: /wiki is a static asset (wiki/index.html) that Cloudflare serves
