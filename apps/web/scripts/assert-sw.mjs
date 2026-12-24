@@ -31,15 +31,26 @@ const sw = readFileSync(swPath, 'utf8');
 // ── PROJ-430 invariants ──────────────────────────────────────────────────────
 // Navigations must reach the network, or Cloudflare Access can never re-challenge
 // an expired session and the app reload-loops.
-for (const marker of ['NavigationRoute', 'createHandlerBoundToURL']) {
-  if (sw.includes(marker)) {
-    failures.push(
-      `sw.js contains ${marker}: navigations would be answered from cache. ` +
-        `See PROJ-430 — this caused an all-night reload loop. If reintroducing an ` +
-        `offline shell deliberately, it must be NetworkFirst with ` +
-        `cacheableResponse: { statuses: [200] } so Access's login redirect is never cached.`,
-    );
-  }
+//
+// With injectManifest the Workbox runtime is bundled into sw.js itself, and
+// PrecacheController carries a method named createHandlerBoundToURL. That method is
+// harmless on its own; what matters is that no NavigationRoute is registered and that
+// nothing binds a URL into a navigation fallback handler. A generateSW fallback shows up
+// as `new NavigationRoute(createHandlerBoundToURL("index.html"))`; the authored worker
+// (src/sw.ts, checked by the web unit tests too) registers no navigation route at all.
+if (sw.includes('NavigationRoute')) {
+  failures.push(
+    `sw.js contains NavigationRoute: navigations would be answered from cache. ` +
+      `See PROJ-430 — this caused an all-night reload loop. If reintroducing an ` +
+      `offline shell deliberately, it must be NetworkFirst with ` +
+      `cacheableResponse: { statuses: [200] } so Access's login redirect is never cached.`,
+  );
+}
+if (/createHandlerBoundToURL\(\s*["'`]/.test(sw)) {
+  failures.push(
+    'sw.js binds a navigation fallback with createHandlerBoundToURL(...): ' +
+      'navigations would be answered from cache. See PROJ-430.',
+  );
 }
 
 if (!sw.includes('NetworkOnly')) {
@@ -49,14 +60,47 @@ if (!/\/\^\\\/\(\?:api\|mcp\)\\\//.test(sw)) {
   failures.push('sw.js has no /^\\/(?:api|mcp)\\// route — API traffic may be cached.');
 }
 
+// ── Web Push handlers (task 06 / #613) ───────────────────────────────────────
+// The worker owns push delivery and notification clicks. The generic copy is asserted
+// here because a regression to a title/project/comment in the built worker would leak
+// private content to the lock screen.
+if (!/addEventListener\(\s*["']push["']/.test(sw)) {
+  failures.push('sw.js has no push event listener — Web Push notifications cannot be shown.');
+}
+if (!/addEventListener\(\s*["']notificationclick["']/.test(sw)) {
+  failures.push('sw.js has no notificationclick listener — clicking a notification cannot open the issue.');
+}
+if (!sw.includes('showNotification')) {
+  failures.push('sw.js never calls showNotification — a push event would do nothing.');
+}
+if (!sw.includes('projektor-issue:')) {
+  failures.push(
+    'sw.js is missing the stable per-issue notification tag — repeated pushes would stack.',
+  );
+}
+for (const text of ['New activity', 'You have a new assignment', 'You have a new reply']) {
+  if (!sw.includes(text)) {
+    failures.push(`sw.js is missing the generic notification text ${JSON.stringify(text)}.`);
+  }
+}
+
 // ── PROJ-431 precache budget ─────────────────────────────────────────────────
-// Workbox emits the manifest minified as `url:"_astro/foo.js",revision:...` —
-// entries are relative and unquoted-key, so match that shape specifically.
-const urls = [...new Set([...sw.matchAll(/url:"([^"]+)"/g)].map((m) => m[1]))];
+// Workbox emits either the minified generateSW shape `url:"_astro/foo.js",revision:...`
+// or injectManifest's JSON shape `{"revision":"…","url":"manifest.json"}`. Entries are
+// relative URLs in both, so match the key with optional quotes and a quoted value.
+const urls = [
+  ...new Set([...sw.matchAll(/["']?url["']?\s*:\s*["']([^"']+)["']/g)].map((m) => m[1])),
+];
 if (urls.length === 0) {
   failures.push(
     'could not parse any precache entries out of sw.js — the manifest format changed, ' +
       'so the budget check below is not actually checking anything. Fix the parser.',
+  );
+}
+if (sw.includes('__WB_MANIFEST')) {
+  failures.push(
+    'sw.js still contains __WB_MANIFEST — the precache manifest was not injected, ' +
+      'so nothing would be precached.',
   );
 }
 let total = 0;

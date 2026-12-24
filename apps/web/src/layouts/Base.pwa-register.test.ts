@@ -9,6 +9,7 @@ import { lazyOnlyChunkNames } from "../../scripts/lazy-only-chunks.mjs";
 
 const source = readFileSync(join(__dirname, "Base.astro"), "utf-8");
 const configSource = readFileSync(join(__dirname, "../../astro.config.mjs"), "utf-8");
+const swSource = readFileSync(join(__dirname, "../../src/sw.ts"), "utf-8");
 const publicDir = join(__dirname, "../../public");
 
 describe("Base layout — PWA service worker registration (PROJ-418)", () => {
@@ -17,9 +18,19 @@ describe("Base layout — PWA service worker registration (PROJ-418)", () => {
 		expect(source).toMatch(/registerSW\(/);
 	});
 
-	it("disables vite-plugin-pwa's own (non-functional-on-Astro) auto-injection", () => {
-		expect(configSource).toMatch(/injectRegister:\s*null/);
-	});
+  it("disables vite-plugin-pwa's own (non-functional-on-Astro) auto-injection", () => {
+    expect(configSource).toMatch(/injectRegister:\s*null/);
+  });
+
+  it("builds the service worker from src/sw.ts via injectManifest and keeps autoUpdate", () => {
+    expect(configSource).toMatch(/strategies:\s*['"]injectManifest['"]/);
+    expect(configSource).toMatch(/srcDir:\s*['"]src['"]/);
+    expect(configSource).toMatch(/filename:\s*['"]sw\.ts['"]/);
+    expect(configSource).toMatch(/registerType:\s*['"]autoUpdate['"]/);
+    // generateSW injected these for autoUpdate; the authored worker now does it explicitly.
+    expect(swSource).toMatch(/self\.skipWaiting\(\)/);
+    expect(swSource).toMatch(/clientsClaim\(\)/);
+  });
 });
 
 // PROJ-430: the whole re-auth story (PROJ-427/#129's reload-on-401, and the
@@ -32,15 +43,20 @@ describe("PWA service worker — navigations must reach the network (PROJ-430)",
 		expect(globPatterns).not.toMatch(/html/);
 	});
 
-	// vite-plugin-pwa defaults navigateFallback to 'index.html', so this has to be
-	// an explicit override — merely omitting the key leaves the fallback enabled.
-	it("explicitly disables vite-plugin-pwa's default navigation fallback", () => {
-		expect(configSource).toMatch(/navigateFallback:\s*undefined/);
+	// injectManifest has no navigateFallback default to trip over; the authored worker must
+	// not add one back, and the post-build assert-sw check inspects the built worker too.
+	it("registers no navigation fallback or navigation route", () => {
+		expect(configSource).not.toMatch(/navigateFallback:\s*['"]index\.html['"]/);
+		expect(swSource).not.toMatch(/NavigationRoute|createHandlerBoundToURL/);
+		expect(swSource).not.toMatch(/request\.mode\s*===\s*['"]navigate['"]/);
 	});
 
 	it("keeps API and MCP traffic off the cache entirely", () => {
-		expect(configSource).toMatch(/urlPattern:\s*\/\^\\\/\(\?:api\|mcp\)\\\/\//);
-		expect(configSource).toMatch(/handler:\s*['"]NetworkOnly['"]/);
+		expect(swSource).toContain("registerRoute(/^\\/(?:api|mcp)\\//, new NetworkOnly())");
+	});
+
+  it("registers push and notificationclick handlers in the authored worker", () => {
+		expect(swSource).toMatch(/installPushHandlers\(self\)/);
 	});
 });
 

@@ -63,19 +63,23 @@ export default defineConfig({
       // (PROJ-418) — registration is wired up manually in Base.astro instead,
       // via the `virtual:pwa-register` module.
       injectRegister: null,
-      workbox: {
-        // Load-bearing: vite-plugin-pwa's own defaults set navigateFallback to
-        // 'index.html', so omitting this key silently re-enables the fallback
-        // (and, with no HTML precached, createHandlerBoundToURL then throws at
-        // service-worker install time). It has to be explicitly undefined.
-        navigateFallback: undefined,
+      // The worker is authored in src/sw.ts and built to dist/sw.js. It carries the
+      // /api + /mcp NetworkOnly route and the push/notificationclick handlers; see the
+      // comment at the top of that file.
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      injectManifest: {
         // PROJ-430: deliberately no navigation fallback and no HTML in the precache.
         // Every page here sits behind Cloudflare Access, and Access can only
         // refresh an expired session by challenging a real network navigation.
         // Precached HTML + navigateFallback answered navigations cache-first, so
         // reload-to-re-auth (PROJ-427) and the sidebar Log in / Log out links
         // never left the device — an expired tab just 401ed and reloaded forever.
-        // Assets stay precached; navigations must hit the network.
+        // Assets stay precached; navigations must hit the network. injectManifest has
+        // no navigateFallback option (the generateSW default was the PROJ-430 trap);
+        // src/sw.ts registers no navigation route, and assert-sw.mjs checks the built
+        // worker for NavigationRoute/createHandlerBoundToURL.
         globPatterns: ['**/*.{css,js,svg,png,ico,json}'],
         // PROJ-431, rebuilt for PROJ-302: drop everything only reachable through a dynamic
         // import. Those chunks cost 4.17 MiB on install and a re-download on every deploy;
@@ -85,12 +89,6 @@ export default defineConfig({
           (entries) => ({
             manifest: entries.filter((entry) => !lazyOnlyChunks.has(entry.url)),
           }),
-        ],
-        runtimeCaching: [
-          {
-            urlPattern: /^\/(?:api|mcp)\//,
-            handler: 'NetworkOnly',
-          },
         ],
       },
     }),
@@ -146,7 +144,8 @@ export default defineConfig({
     },
     server: {
       proxy: {
-        '/api': devApiOrigin,
+        // ws: true so the browser's same-origin WebSocket reaches the local Worker.
+        '/api': { target: devApiOrigin, ws: true },
         '/mcp': devApiOrigin,
         // The account menu reads /auth/me; without this the dev header always
         // showed "Log in" even when the dev auth bypass had signed you in.

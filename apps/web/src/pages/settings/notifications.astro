@@ -1,0 +1,16 @@
+---
+import { PageHeader } from '../../islands/ui/PageHeader';
+import Base from '../../layouts/Base.astro';
+import NotificationSettings from '../../islands/NotificationSettings';
+
+const workspaceSlug = import.meta.env.PUBLIC_WORKSPACE_SLUG as string | undefined;
+---
+<Base title="Notifications — Projektor">
+  <div class="page-container">
+    <PageHeader
+      title="Notifications"
+      description="Get a browser notification when someone assigns you an issue or replies to one you are part of. Notifications stay off until you enable them on a device."
+    />
+    <NotificationSettings client:load workspaceSlug={workspaceSlug} />
+  </div>
+</Base>

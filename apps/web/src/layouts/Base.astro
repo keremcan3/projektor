@@ -156,7 +156,7 @@ const navItems: Array<{ href: string; label: string; icon: NavIcon; glossaryId?:
         </div>
         <div class="app-topbar-end">
           <QuickCapture client:load workspaceSlug={import.meta.env.PUBLIC_WORKSPACE_SLUG} />
-          <AccountMenu client:load />
+          <AccountMenu client:load workspaceSlug={import.meta.env.PUBLIC_WORKSPACE_SLUG} />
         </div>
       </header>
 

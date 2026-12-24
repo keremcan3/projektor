@@ -10,6 +10,15 @@ import {
 	writePrefs,
 } from "../utils/prefs";
 import { PUBLIC_VIEWER_EMAIL } from "../utils/public-viewer";
+import {
+	detectPushSupport,
+	getExistingPushSubscription,
+	isPushSubscriptionExpired,
+	PUSH_SUBSCRIPTIONS_CHECK_PATH,
+	PUSH_SUBSCRIPTIONS_REMOVE_PATH,
+	unsubscribeBrowserPush,
+	withTimeout,
+} from "../utils/push";
 import { resolveWorkspaceSlug } from "../utils/workspace";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
@@ -29,6 +38,11 @@ interface MeResponse {
 }
 
 const POPOVER_MARGIN = 8;
+const LOGOUT_URL = "/cdn-cgi/access/logout";
+// Logout must not hang on an unreachable API or a service worker that never becomes
+// ready; the association is removed when possible and the browser subscription is
+// always unsubscribed.
+const LOGOUT_CLEANUP_TIMEOUT_MS = 2000;
 
 function initials(name: string, email: string): string {
 	const source = name.trim() || email;
@@ -40,6 +54,55 @@ function initials(name: string, email: string): string {
 function apiErrorMessage(err: unknown): string {
 	if (err instanceof ApiError && err.detail && err.detail !== String(err.status)) return err.detail;
 	return err instanceof Error ? err.message : String(err);
+}
+
+async function cleanupPushBeforeLogout(workspaceSlug: string | undefined): Promise<void> {
+	if (detectPushSupport() !== "supported") return;
+	const subscription = await getExistingPushSubscription();
+	if (!subscription) return;
+	try {
+		await withTimeout(
+			apiFetch(PUSH_SUBSCRIPTIONS_REMOVE_PATH, {
+				method: "POST",
+				workspaceSlug: resolveWorkspaceSlug(workspaceSlug),
+				body: { endpoint: subscription.endpoint },
+				on401: "throw",
+			}),
+			LOGOUT_CLEANUP_TIMEOUT_MS
+		);
+	} catch {}
+	await unsubscribeBrowserPush(subscription);
+}
+
+/**
+ * Clears a browser subscription that is not owned by, or cannot be verified for, the
+ * signed-in account. This is the account-switch half of the cleanup: the new account
+ * must never inherit the previous account's device association, and no identity is
+ * remembered in localStorage. An unverifiable check also unsubscribes (fail closed).
+ */
+async function reconcilePushForSignedInUser(workspaceSlug: string | undefined): Promise<void> {
+	if (detectPushSupport() !== "supported") return;
+	const subscription = await getExistingPushSubscription();
+	if (!subscription) return;
+	if (isPushSubscriptionExpired(subscription)) {
+		await unsubscribeBrowserPush(subscription);
+		return;
+	}
+	try {
+		const result = await apiFetch<{ owned?: unknown }>(PUSH_SUBSCRIPTIONS_CHECK_PATH, {
+			method: "POST",
+			workspaceSlug: resolveWorkspaceSlug(workspaceSlug),
+			body: { endpoint: subscription.endpoint },
+			on401: "throw",
+		});
+		if (result?.owned !== true) await unsubscribeBrowserPush(subscription);
+	} catch {
+		// Fail closed on a shared browser: when the ownership check cannot prove this device
+		// belongs to the signed-in account (offline, session error, server failure), stop it
+		// from delivering here instead of leaving the previous account's association live.
+		// The push service reports the removed endpoint gone and the server retires its row.
+		await unsubscribeBrowserPush(subscription);
+	}
 }
 
 function PreferencesSection() {
@@ -259,6 +322,7 @@ function AccountMenuPopover({
 	pos,
 	user,
 	redirectTarget,
+	workspaceSlug,
 	onEditDisplayName,
 }: {
 	menuId: string;
@@ -266,8 +330,25 @@ function AccountMenuPopover({
 	pos: { top: number; right: number };
 	user: { email: string; name: string };
 	redirectTarget: string;
+	workspaceSlug?: string;
 	onEditDisplayName: () => void;
 }) {
+	async function handleLogout(event: MouseEvent) {
+		// PROJ-431: don't leave one user's unsent drafts on a shared device.
+		clearAllDrafts();
+		// A modified click opens the logout URL in a new tab; retire this device's push
+		// association best-effort while the browser handles the navigation.
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+			void cleanupPushBeforeLogout(workspaceSlug).catch(() => {});
+			return;
+		}
+		event.preventDefault();
+		try {
+			await cleanupPushBeforeLogout(workspaceSlug);
+		} catch {}
+		window.location.assign(LOGOUT_URL);
+	}
+
 	return (
 		<Popover
 			id={menuId}
@@ -289,6 +370,9 @@ function AccountMenuPopover({
 				>
 					Edit display name
 				</button>
+				<a role="menuitem" class="account-menu-item" href="/settings/notifications">
+					Notifications
+				</a>
 				<a
 					role="menuitem"
 					class="account-menu-item"
@@ -299,9 +383,8 @@ function AccountMenuPopover({
 				<a
 					role="menuitem"
 					class="account-menu-item"
-					href="/cdn-cgi/access/logout"
-					// PROJ-431: don't leave one user's unsent drafts on a shared device.
-					onClick={() => clearAllDrafts()}
+					href={LOGOUT_URL}
+					onClick={(event) => void handleLogout(event).catch(() => {})}
 				>
 					Log out
 				</a>
@@ -377,6 +460,13 @@ function useCloseOnOutsideOrEscape(
 export function AccountMenu({ workspaceSlug }: Props) {
 	const { user, setUser, needsDisplayName, setNeedsDisplayName, failed } =
 		useAccountUser(workspaceSlug);
+	const userEmail = user?.email;
+
+	useEffect(() => {
+		if (!userEmail) return;
+		void reconcilePushForSignedInUser(workspaceSlug).catch(() => {});
+	}, [userEmail, workspaceSlug]);
+
 	const [open, setOpen] = useState(false);
 	const [editingName, setEditingName] = useState(false);
 	const [promptDismissed, setPromptDismissed] = useState(false);
@@ -461,6 +551,7 @@ export function AccountMenu({ workspaceSlug }: Props) {
 					pos={popoverPos}
 					user={user}
 					redirectTarget={redirectTarget}
+					workspaceSlug={workspaceSlug}
 					onEditDisplayName={() => {
 						setOpen(false);
 						setEditingName(true);
