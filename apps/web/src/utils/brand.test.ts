@@ -212,3 +212,61 @@ describe("applyBrand layers a per-workspace override on top of the deploy-level 
 		expect(document.title).toBe("Issues — Acme");
 	});
 });
+
+describe("getFeatureConfig", () => {
+	beforeEach(() => {
+		vi.resetModules();
+	});
+
+	const features = {
+		realtime: { enabled: true },
+		webPush: { enabled: true, publicKey: "public-key" },
+	};
+
+	it("shares the cached brand request and exposes runtime feature flags", async () => {
+		const { applyBrand: freshApplyBrand, getFeatureConfig: freshGetFeatureConfig } = await import(
+			"./brand"
+		);
+		const fetchImpl = vi
+			.fn()
+			.mockResolvedValue(
+				new Response(JSON.stringify({ ...DEFAULT_BRAND, name: "Acme", features }))
+			);
+
+		await expect(freshGetFeatureConfig(fetchImpl)).resolves.toEqual(features);
+		await freshApplyBrand(fetchImpl);
+
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+		expect(document.title).toBe("Issues — Acme");
+	});
+
+	it("fails closed for malformed feature values and a missing public key", async () => {
+		const { getFeatureConfig: freshGetFeatureConfig } = await import("./brand");
+		const fetchImpl = vi.fn().mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					...DEFAULT_BRAND,
+					features: {
+						realtime: { enabled: "yes" },
+						webPush: { enabled: true, publicKey: "" },
+					},
+				})
+			)
+		);
+
+		await expect(freshGetFeatureConfig(fetchImpl)).resolves.toEqual({
+			realtime: { enabled: false },
+			webPush: { enabled: false, publicKey: null },
+		});
+	});
+
+	it("returns disabled defaults when the config endpoint is unavailable", async () => {
+		const { getFeatureConfig: freshGetFeatureConfig } = await import("./brand");
+		const fetchImpl = vi.fn().mockRejectedValue(new Error("offline"));
+
+		await expect(freshGetFeatureConfig(fetchImpl)).resolves.toEqual({
+			realtime: { enabled: false },
+			webPush: { enabled: false, publicKey: null },
+		});
+	});
+});
