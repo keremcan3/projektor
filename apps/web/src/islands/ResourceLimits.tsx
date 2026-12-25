@@ -1,9 +1,13 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import { formatDateTime } from "../lib/date";
 import { ApiError, apiFetch } from "../utils/api-client";
+import { Button } from "./ui/Button";
+import { Field } from "./ui/Field";
 import { FormError } from "./ui/FormError";
+import { Input } from "./ui/Input";
 import { Loading } from "./ui/Loading";
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "./ui/Table";
+import { useConfirm } from "./ui/useConfirm";
 
 interface LimitEntry {
 	label: string;
@@ -48,6 +52,132 @@ function formatBytes(bytes: number): string {
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
 	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 	return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
+function apiErrorMessage(err: unknown): string {
+	if (err instanceof ApiError && err.detail && err.detail !== String(err.status)) return err.detail;
+	return err instanceof Error ? err.message : String(err);
+}
+
+function isValidAdminEmail(value: string): boolean {
+	return /^[^\s@]+@[^\s@]+$/.test(value);
+}
+
+/**
+ * Deployment-admin action for finding 6: revoke every push subscription for one email
+ * across all workspaces. Rendered only inside the resource-limits admin view, so callers
+ * who cannot load /api/admin/resource-limits never see the control.
+ */
+function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string }) {
+	const [email, setEmail] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [result, setResult] = useState<{ email: string; revokedDevices: number } | null>(null);
+	const inputId = useId();
+	const { ask, dialog } = useConfirm();
+
+	async function handleSubmit(event: Event) {
+		event.preventDefault();
+		if (busy) return;
+		setError(null);
+		setResult(null);
+		const trimmed = email.trim();
+		if (!trimmed) {
+			setError("Enter the email address of the person whose push notifications to revoke.");
+			return;
+		}
+		if (!isValidAdminEmail(trimmed)) {
+			setError("Enter a valid email address.");
+			return;
+		}
+
+		const confirmed = await ask({
+			title: "Revoke push notifications",
+			confirmLabel: "Revoke",
+			tone: "danger",
+			message: (
+				<>
+					This deletes every browser push subscription for <strong>{trimmed}</strong> across all
+					workspaces in this deployment. Use it for permanent removal through Cloudflare Access or
+					your identity provider. The person can enable notifications again later. Workspace
+					memberships, API tokens and OAuth grants are not changed.
+				</>
+			),
+		});
+		if (!confirmed) return;
+
+		setBusy(true);
+		try {
+			const response = await apiFetch<{ ok: true; revokedDevices: number }>(
+				"/api/admin/push/revoke",
+				{
+					method: "POST",
+					workspaceSlug,
+					body: { email: trimmed },
+					on401: "throw",
+				}
+			);
+			const revokedDevices =
+				typeof response?.revokedDevices === "number" ? response.revokedDevices : 0;
+			setResult({ email: trimmed, revokedDevices });
+			setEmail("");
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 403) {
+				setError("Only deployment admins can revoke push notifications.");
+			} else if (err instanceof Error && /failed: 401$/.test(err.message)) {
+				setError("Your session has expired. Refresh this page and sign in again.");
+			} else {
+				setError(apiErrorMessage(err));
+			}
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const resultText = result
+		? result.revokedDevices === 0
+			? `Revoked 0 push notification devices for ${result.email}: no devices were registered for that account.`
+			: `Revoked ${result.revokedDevices} push notification device${result.revokedDevices === 1 ? "" : "s"} for ${result.email}.`
+		: null;
+
+	return (
+		<section
+			data-testid="revoke-push-notifications"
+			class="mt-6 border border-border rounded-lg bg-surface p-4"
+		>
+			<h2 class="section-title m-0 mb-1">Revoke push notifications</h2>
+			<p class="m-0 text-sm text-text-muted">
+				Deletes every browser push subscription for one email across all workspaces in this
+				deployment. Use this for permanent removal through Cloudflare Access or your identity
+				provider. It does not remove workspace memberships, API tokens or OAuth grants.
+			</p>
+			<form class="mt-4" noValidate onSubmit={handleSubmit}>
+				<Field label="Account email" htmlFor={inputId} required error={error ?? undefined}>
+					<Input
+						id={inputId}
+						type="email"
+						autoComplete="email"
+						placeholder="person@example.com"
+						value={email}
+						disabled={busy}
+						onInput={(e) => {
+							setEmail((e.target as HTMLInputElement).value);
+							setError(null);
+						}}
+					/>
+				</Field>
+				<Button type="submit" variant="danger" disabled={busy}>
+					{busy ? "Revoking…" : "Revoke push notifications"}
+				</Button>
+				{resultText && (
+					<p role="status" class="m-0 mt-3 text-sm text-text-base">
+						{resultText}
+					</p>
+				)}
+			</form>
+			{dialog}
+		</section>
+	);
 }
 
 /**
@@ -196,6 +326,7 @@ export default function ResourceLimits({ workspaceSlug }: { workspaceSlug?: stri
 				{formatDateTime(data.generatedAt)} and refreshed every 6 hours; limits are Cloudflare's
 				published Free-plan numbers, not live quotas.
 			</p>
+			<RevokePushNotificationsCard workspaceSlug={workspaceSlug} />
 		</div>
 	);
 }
