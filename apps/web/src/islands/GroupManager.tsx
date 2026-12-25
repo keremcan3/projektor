@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { messageRef, renderUiError, t, type UiError } from "../i18n";
 import {
 	type AccessRequestPage,
 	type AccessRequestRole,
@@ -85,11 +86,10 @@ const tabBtnClass = (active: boolean) =>
 
 type TabId = "members" | "groups" | "requests";
 
-const TAB_LABELS: Record<TabId, string> = {
-	members: "Members",
-	groups: "Groups",
-	requests: "Access requests",
-};
+function tabLabel(id: TabId): string {
+	if (id === "requests") return "Access requests";
+	return id === "members" ? t("settings.groups.tab.members") : t("settings.groups.tab.groups");
+}
 
 function isForbidden(e: unknown): boolean {
 	return String(e).includes(": 403");
@@ -179,7 +179,7 @@ async function loadAll(slug: string): Promise<Loaded> {
 function useGroupManagerData(slug: string) {
 	const [data, setData] = useState<Loaded | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<UiError | null>(null);
 	const [forbidden, setForbidden] = useState(false);
 	const [loadingMore, setLoadingMore] = useState(false);
 	const dataRef = useRef<Loaded | null>(null);
@@ -416,11 +416,11 @@ function useAccessRequestActions(slug: string, refreshOwnerData: () => Promise<v
 function useGroupActions(
 	slug: string,
 	refetch: () => Promise<void>,
-	setError: (e: string | null) => void,
+	setError: (e: UiError | null) => void,
 	onDeleted: (id: string) => void
 ) {
 	const [newName, setNewName] = useState("");
-	const [createErr, setCreateErr] = useState<string | null>(null);
+	const [createErr, setCreateErr] = useState<UiError | null>(null);
 	const [busy, setBusy] = useState(false);
 
 	async function createGroup() {
@@ -437,7 +437,7 @@ function useGroupActions(
 			setNewName("");
 			await refetch();
 		} catch (e) {
-			setCreateErr(isForbidden(e) ? "Only admins can create groups." : String(e));
+			setCreateErr(isForbidden(e) ? messageRef("settings.groups.createForbidden") : String(e));
 		} finally {
 			setBusy(false);
 		}
@@ -471,7 +471,7 @@ function useGroupActions(
 			await refetch();
 		} catch (e) {
 			setError(
-				isForbidden(e) ? "Only workspace owners and admins can change project creation." : String(e)
+				isForbidden(e) ? messageRef("settings.members.projectCreation.changeForbidden") : String(e)
 			);
 		} finally {
 			setBusy(false);
@@ -518,8 +518,8 @@ function RoleBanner(props: Readonly<{ role: string; isAdmin: boolean }>) {
 			<Badge class={ROLE_TAG}>{props.role}</Badge>
 			<span>
 				{props.isAdmin
-					? "You manage which groups can access which projects."
-					: "Only owners and admins manage groups. Below are the groups that grant you access."}
+					? t("settings.groups.roleBannerAdmin")
+					: t("settings.groups.roleBannerMember")}
 			</span>
 		</div>
 	);
@@ -537,9 +537,9 @@ function MemberGroupsCell(
 ) {
 	const isAdmin = props.member.role === "owner" || props.member.role === "admin";
 	if (isAdmin) {
-		return <span class="text-ui text-text-muted">All projects (bypasses groups)</span>;
+		return <span class="text-ui text-text-muted">{t("settings.groups.allProjectsBypass")}</span>;
 	}
-	if (props.groups.length === 0) return <Badge>Pending — no access</Badge>;
+	if (props.groups.length === 0) return <Badge>{t("settings.groups.pending")}</Badge>;
 	return (
 		<>
 			{props.groups.map((g) => (
@@ -562,7 +562,9 @@ function CreatorToggle({
 }>) {
 	const label = member.name || member.email;
 	if (member.role === "owner" || member.role === "admin") {
-		return <span class="text-ui text-text-muted">Always</span>;
+		return (
+			<span class="text-ui text-text-muted">{t("settings.members.projectCreation.always")}</span>
+		);
 	}
 	const allowed = Boolean(member.canCreateProjects);
 	return (
@@ -572,10 +574,17 @@ function CreatorToggle({
 			size="sm"
 			disabled={busy}
 			aria-pressed={allowed}
-			aria-label={`${allowed ? "Revoke" : "Grant"} project creation for ${label}`}
+			aria-label={t(
+				allowed
+					? "settings.members.projectCreation.revoke"
+					: "settings.members.projectCreation.grant",
+				{ name: label }
+			)}
 			onClick={() => onToggle(member.id, !allowed)}
 		>
-			{allowed ? "Allowed" : "Not allowed"}
+			{allowed
+				? t("settings.members.projectCreation.allowed")
+				: t("settings.members.projectCreation.notAllowed")}
 		</Button>
 	);
 }
@@ -594,9 +603,11 @@ function MembersMobileCards(
 				<div key={m.id} class="py-3 px-4 border border-border rounded-md bg-surface">
 					<div class="font-medium text-text-base">{m.name || m.email}</div>
 					<div class="text-xs text-text-muted mb-1">{m.email}</div>
-					<div class="text-xs text-text-muted mb-2">Role: {m.role}</div>
 					<div class="text-xs text-text-muted mb-2">
-						Project creation:{" "}
+						{t("settings.members.roleLabel", { role: m.role })}
+					</div>
+					<div class="text-xs text-text-muted mb-2">
+						{t("settings.members.projectCreation")}:{" "}
 						<CreatorToggle member={m} busy={props.busy} onToggle={props.onToggleCreator} />
 					</div>
 					<div>
@@ -619,18 +630,16 @@ function MembersOverview(
 	const groupsByUser = new Map(props.memberGroups.map((r) => [r.userId, r.groups]));
 	return (
 		<section class={CARD}>
-			<h2 class={H2}>Members</h2>
-			<p class="m-0 mb-3 text-xs text-text-muted">
-				Project creation is off unless an owner or admin allows it.
-			</p>
+			<h2 class={H2}>{t("settings.members.heading")}</h2>
+			<p class="m-0 mb-3 text-xs text-text-muted">{t("settings.members.projectCreation.hint")}</p>
 			<div class="overflow-x-auto max-sm:hidden">
 				<Table class="text-ui">
 					<TableHead>
 						<TableRow>
-							<TableHeaderCell>Member</TableHeaderCell>
-							<TableHeaderCell>Workspace role</TableHeaderCell>
-							<TableHeaderCell>Project creation</TableHeaderCell>
-							<TableHeaderCell>Groups</TableHeaderCell>
+							<TableHeaderCell>{t("settings.members.column")}</TableHeaderCell>
+							<TableHeaderCell>{t("settings.members.workspaceRoleColumn")}</TableHeaderCell>
+							<TableHeaderCell>{t("settings.members.projectCreation")}</TableHeaderCell>
+							<TableHeaderCell>{t("settings.members.groupsColumn")}</TableHeaderCell>
 						</TableRow>
 					</TableHead>
 					<TableBody>
@@ -696,9 +705,11 @@ function GroupMembersSection({
 }) {
 	return (
 		<>
-			<h3 class="subsection-title mb-2">Members</h3>
+			<h3 class="subsection-title mb-2">{t("settings.groupDetail.membersHeading")}</h3>
 			<div class="mb-2">
-				{detail.members.length === 0 && <EmptyState compact title="No members yet." />}
+				{detail.members.length === 0 && (
+					<EmptyState compact title={t("settings.members.noMembers")} />
+				)}
 				{detail.members.map((m) => (
 					<div key={m.userId} class="flex items-center gap-2 mb-1">
 						<Badge class={`${CHIP} m-0`}>{m.name || m.email}</Badge>
@@ -714,7 +725,7 @@ function GroupMembersSection({
 								})
 							}
 						>
-							Remove
+							{t("common.remove")}
 						</Button>
 					</div>
 				))}
@@ -725,7 +736,7 @@ function GroupMembersSection({
 					value={addUserId}
 					onChange={(e) => setAddUserId((e.target as HTMLSelectElement).value)}
 				>
-					<option value="">Add a member…</option>
+					<option value="">{t("settings.members.addPlaceholder")}</option>
 					{addable.map((m) => (
 						<option key={m.id} value={m.id}>
 							{m.name || m.email}
@@ -746,7 +757,7 @@ function GroupMembersSection({
 						})
 					}
 				>
-					Add
+					{t("common.add")}
 				</Button>
 			</div>
 		</>
@@ -803,7 +814,7 @@ function GroupGrantListItem({
 					})
 				}
 			>
-				Remove
+				{t("common.remove")}
 			</Button>
 		</div>
 	);
@@ -836,7 +847,7 @@ function GroupGrantForm({
 				value={grantProjectId}
 				onChange={(e) => setGrantProjectId((e.target as HTMLSelectElement).value)}
 			>
-				<option value="">Grant a project…</option>
+				<option value="">{t("settings.groups.grantProject")}</option>
 				{grantable.map((p) => (
 					<option key={p.id} value={p.id}>
 						{p.name} ({p.key})
@@ -855,7 +866,7 @@ function GroupGrantForm({
 				))}
 			</select>
 			<Button variant="primary" disabled={busy || !grantProjectId} onClick={onGrant}>
-				Grant
+				{t("settings.groups.grantButton")}
 			</Button>
 		</div>
 	);
@@ -886,10 +897,10 @@ function GroupGrantsSection({
 }) {
 	return (
 		<>
-			<h3 class="subsection-title mb-2">Project grants</h3>
+			<h3 class="subsection-title mb-2">{t("settings.groups.grantsHeading")}</h3>
 			<div class="mb-2">
 				{detail.grants.length === 0 && (
-					<div class="text-ui text-text-muted mb-2">No grants — this group opens no projects.</div>
+					<div class="text-ui text-text-muted mb-2">{t("settings.groups.grantsEmpty")}</div>
 				)}
 				{detail.grants.map((g) => (
 					<GroupGrantListItem
@@ -988,7 +999,7 @@ function GroupNameHeader({
 	return (
 		<div class="flex items-center gap-2 mb-3">
 			<label class="sr-only" for="group-name">
-				Group name
+				{t("settings.groupDetail.groupName")}
 			</label>
 			<Input
 				id="group-name"
@@ -1010,10 +1021,10 @@ function GroupNameHeader({
 					})
 				}
 			>
-				Rename
+				{t("settings.groupDetail.rename")}
 			</Button>
 			<Button variant="outline" onClick={onClose}>
-				Close
+				{t("common.close")}
 			</Button>
 		</div>
 	);
@@ -1099,9 +1110,9 @@ function GroupsTable({ groups, isAdmin, busy, onSelect, onDelete }: GroupsTableP
 			<Table class="text-ui">
 				<TableHead>
 					<TableRow>
-						<TableHeaderCell>Name</TableHeaderCell>
-						<TableHeaderCell>Members</TableHeaderCell>
-						<TableHeaderCell>Projects</TableHeaderCell>
+						<TableHeaderCell>{t("settings.groups.nameColumn")}</TableHeaderCell>
+						<TableHeaderCell>{t("settings.groups.membersColumn")}</TableHeaderCell>
+						<TableHeaderCell>{t("settings.groups.projectsColumn")}</TableHeaderCell>
 						{isAdmin && <TableHeaderCell></TableHeaderCell>}
 					</TableRow>
 				</TableHead>
@@ -1126,7 +1137,7 @@ function GroupsTable({ groups, isAdmin, busy, onSelect, onDelete }: GroupsTableP
 							{isAdmin && (
 								<TableCell>
 									<Button variant="danger" size="sm" disabled={busy} onClick={() => onDelete(g.id)}>
-										Delete
+										{t("common.delete")}
 									</Button>
 								</TableCell>
 							)}
@@ -1157,12 +1168,15 @@ function GroupsMobileCards({ groups, isAdmin, busy, onSelect, onDelete }: Groups
 						)}
 						{isAdmin && (
 							<Button variant="danger" size="sm" disabled={busy} onClick={() => onDelete(g.id)}>
-								Delete
+								{t("common.delete")}
 							</Button>
 						)}
 					</div>
 					<div class="text-xs text-text-muted">
-						{g.memberCount} members · {g.grantCount} projects
+						{t("settings.groups.mobileCounts", {
+							members: g.memberCount,
+							projects: g.grantCount,
+						})}
 					</div>
 				</div>
 			))}
@@ -1176,7 +1190,7 @@ interface GroupsSectionProps {
 	data: Loaded;
 	newName: string;
 	setNewName: (v: string) => void;
-	createErr: string | null;
+	createErr: UiError | null;
 	busy: boolean;
 	createGroup: () => void;
 	deleteGroup: (id: string) => void;
@@ -1190,13 +1204,15 @@ function GroupsSection(props: GroupsSectionProps) {
 	return (
 		<>
 			<section class={CARD}>
-				<h2 class={H2}>{isAdmin ? "Groups" : "Your groups"}</h2>
+				<h2 class={H2}>
+					{isAdmin ? t("settings.groups.heading") : t("settings.groups.yourGroups")}
+				</h2>
 				{isAdmin && (
-					<Field label="New group name" htmlFor="new-group-name">
+					<Field label={t("settings.groups.newGroupName")} htmlFor="new-group-name">
 						<div class="flex items-center gap-2">
 							<Input
 								id="new-group-name"
-								placeholder="New group name"
+								placeholder={t("settings.groups.newGroupName")}
 								value={props.newName}
 								onInput={(e) => props.setNewName((e.target as HTMLInputElement).value)}
 								onKeyDown={(e) => {
@@ -1208,20 +1224,16 @@ function GroupsSection(props: GroupsSectionProps) {
 								disabled={props.busy || !props.newName.trim()}
 								onClick={props.createGroup}
 							>
-								Create group
+								{t("settings.groups.createGroup")}
 							</Button>
 						</div>
 					</Field>
 				)}
-				{props.createErr && <FormError class="mb-2">{props.createErr}</FormError>}
+				{props.createErr && <FormError class="mb-2">{renderUiError(props.createErr)}</FormError>}
 
 				{data.groups.length === 0 ? (
 					<EmptyState
-						title={
-							isAdmin
-								? "No groups yet."
-								: "You don't belong to any groups yet. An owner or admin can add you to one."
-						}
+						title={isAdmin ? t("settings.groups.emptyAdmin") : t("settings.groups.emptyMember")}
 					/>
 				) : (
 					<>
@@ -1268,7 +1280,12 @@ interface GroupTabsProps {
 
 function GroupTabs(props: GroupTabsProps) {
 	return (
-		<div role="tablist" aria-label="Groups" class={TAB_LIST} onKeyDown={props.onTabKeyDown}>
+		<div
+			role="tablist"
+			aria-label={t("settings.groups.tablist")}
+			class={TAB_LIST}
+			onKeyDown={props.onTabKeyDown}
+		>
 			{props.tabs.map((id) => (
 				<button
 					key={id}
@@ -1289,7 +1306,7 @@ function GroupTabs(props: GroupTabsProps) {
 					}
 					onClick={() => props.onSelect(id)}
 				>
-					{TAB_LABELS[id]}
+					{tabLabel(id)}
 					{id === "requests" && props.requestsCount ? (
 						<Badge class="ml-1 badge-pill bg-accent text-on-accent" aria-hidden="true">
 							{props.requestsCount}
@@ -1310,19 +1327,23 @@ interface GuardProps {
 	slug: string;
 	loading: boolean;
 	forbidden: boolean;
-	error: string | null;
+	error: UiError | null;
 	data: Loaded | null;
 	children: (data: Loaded) => preact.JSX.Element;
 }
 
 function GroupManagerGuard({ slug, loading, forbidden, error, data, children }: GuardProps) {
-	if (!slug) return <div class={CARD}>No workspace configured.</div>;
+	if (!slug) return <div class={CARD}>{t("settings.noWorkspace")}</div>;
 	if (loading) return <Loading class={CARD} />;
-	if (forbidden) return <div class={CARD}>Only workspace owners and admins can manage groups.</div>;
+	if (forbidden) {
+		return <div class={CARD}>{t("settings.groups.onlyAdmins")}</div>;
+	}
 	if (error)
 		return (
 			<div class={CARD}>
-				<FormError>Error: {error}</FormError>
+				<FormError>
+					{t("settings.groups.loadError", { error: renderUiError(error) ?? "" })}
+				</FormError>
 			</div>
 		);
 	if (!data) return null;
