@@ -113,7 +113,10 @@ async function waitForAllIslandsHydrated(page: Page, component: string) {
 
 async function expectLocalizedShellWithoutEnglishLoadingLeak(page: Page) {
 	await expect(page.locator("html")).not.toHaveAttribute("data-i18n-pending");
-	await expect(page.locator("h1")).toHaveText("Projeler");
+	// The page heading belongs to the WorkspaceHome island, so while that island
+	// is unhydrated (or its chunk never loads) it must stay hidden inside its
+	// boundary rather than expose the English server render.
+	await expect(page.locator("h1")).toBeHidden();
 	await waitForAllIslandsHydrated(page, "AccountMenu");
 	await waitForAllIslandsHydrated(page, "GlossaryHelp");
 	await expect(page.locator(".account-menu-trigger")).toBeVisible();
@@ -160,7 +163,8 @@ async function clickHomeFromSidebar(page: Page) {
 	});
 	await page.locator('a.sidebar-link[href="/"]').first().click();
 	await page.waitForURL((url) => url.pathname === "/");
-	await expect(page.locator("h1")).toHaveText("Projeler");
+	// The heading is rendered by the WorkspaceHome island; callers wait for its
+	// hydration before asserting its text.
 }
 
 async function expectNoFullReload(page: Page) {

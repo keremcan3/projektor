@@ -46,7 +46,7 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 	if (loading && workspaces === null) {
 		return (
 			<>
-				<PageHeader titleKey="pages.home.heading" />
+				<PageHeader title={t("pages.home.heading")} />
 				<Loading text={t("common.loadingWorkspaces")} />
 			</>
 		);
@@ -55,7 +55,7 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 	if (error) {
 		return (
 			<>
-				<PageHeader titleKey="pages.home.heading" />
+				<PageHeader title={t("pages.home.heading")} />
 				<FormError class="mb-3">{t("common.loadWorkspacesFailed", { error })}</FormError>
 				<Button variant="outline" onClick={() => setAttempt((n) => n + 1)}>
 					{t("common.tryAgain")}
@@ -68,8 +68,8 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 		return (
 			<>
 				<PageHeader
-					titleKey="common.requestWorkspaceAccess"
-					descriptionKey="common.requestWorkspaceAccessDescription"
+					title={t("common.requestWorkspaceAccess")}
+					description={t("common.requestWorkspaceAccessDescription")}
 				/>
 				<RequestAccessPanel workspaceSlug={workspaceSlug} />
 			</>
@@ -78,7 +78,7 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 
 	return (
 		<>
-			<PageHeader titleKey="pages.home.heading" />
+			<PageHeader title={t("pages.home.heading")} />
 			<ProjectList workspaceSlug={workspaceSlug} />
 		</>
 	);
