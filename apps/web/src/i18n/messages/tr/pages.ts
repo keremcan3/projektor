@@ -16,7 +16,7 @@ export const pages = {
 	"pages.feedback.title": "Geri bildirim — {brand}",
 	"pages.feedbackSource.title": "Geri bildirim kaynağı — {brand}",
 	"pages.groups.description":
-		"Gruplar, üyelere projelere erişim verir. Hiçbir grupta olmayan bir üye, bir yönetici onu bir projeye erişim veren bir gruba ekleyene kadar hiçbir şey görmez.",
+		"Gruplar, üyelere projelere erişim verir. Hiçbir grupta olmayan bir üye, bir yönetici onu bir projeye erişim veren bir gruba ekleyene kadar hiçbir şey görmez. Çalışma alanı sahipleri bekleyen erişim isteklerini burada da inceleyebilir.",
 	"pages.groups.heading": "Gruplar",
 	"pages.groups.title": "Gruplar — {brand}",
 	"pages.help.title": "Yardım — {brand}",

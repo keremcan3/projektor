@@ -87,7 +87,7 @@ const tabBtnClass = (active: boolean) =>
 type TabId = "members" | "groups" | "requests";
 
 function tabLabel(id: TabId): string {
-	if (id === "requests") return "Access requests";
+	if (id === "requests") return t("common.accessRequestsTab");
 	return id === "members" ? t("settings.groups.tab.members") : t("settings.groups.tab.groups");
 }
 
@@ -109,13 +109,13 @@ interface Loaded {
 	isOwner: boolean;
 	accessRequests: AccessRequestRow[];
 	accessRequestsNextCursor: string | null;
-	accessRequestsError: string | null;
+	accessRequestsError: UiError | null;
 }
 
 interface OwnerAccessRequests {
 	items: AccessRequestRow[];
 	nextCursor: string | null;
-	error: string | null;
+	error: UiError | null;
 }
 
 async function loadOwnerAccessRequests(slug: string): Promise<OwnerAccessRequests> {
@@ -298,8 +298,8 @@ function useGroupManagerData(slug: string) {
 
 function useAccessRequestActions(slug: string, refreshOwnerData: () => Promise<void>) {
 	const [busy, setBusy] = useState<AccessRequestBusy | null>(null);
-	const [error, setError] = useState<string | null>(null);
-	const [notice, setNotice] = useState<string | null>(null);
+	const [error, setError] = useState<UiError | null>(null);
+	const [notice, setNotice] = useState<UiError | null>(null);
 	const [roles, setRoles] = useState<Record<string, AccessRequestRole>>({});
 	const [groupsByRequest, setGroupsByRequest] = useState<Record<string, string[]>>({});
 
@@ -353,18 +353,22 @@ function useAccessRequestActions(slug: string, refreshOwnerData: () => Promise<v
 			announceAccessRequestsChanged();
 			await refreshOwnerData();
 			clearSelection(request.id);
+			const name = requestDisplayName(request);
+			const roleLabel = accessRequestRoleLabel(result?.role ?? role);
 			setNotice(
-				`Approved ${requestDisplayName(request)} as ${accessRequestRoleLabel(result?.role ?? role)}${
-					groupIds.length > 0
-						? ` and added to ${groupIds.length} group${groupIds.length === 1 ? "" : "s"}`
-						: ""
-				}.`
+				groupIds.length > 0
+					? messageRef("common.accessRequestApprovedWithGroups", {
+							name,
+							role: roleLabel,
+							count: groupIds.length,
+						})
+					: messageRef("common.accessRequestApproved", { name, role: roleLabel })
 			);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 409) {
 				announceAccessRequestsChanged();
 				await refreshOwnerData();
-				setNotice("That request was already handled. The list has been refreshed.");
+				setNotice(messageRef("common.accessRequestAlreadyHandled"));
 			} else {
 				setError(describeOwnerError(e));
 			}
@@ -386,12 +390,12 @@ function useAccessRequestActions(slug: string, refreshOwnerData: () => Promise<v
 			announceAccessRequestsChanged();
 			await refreshOwnerData();
 			clearSelection(request.id);
-			setNotice(`Rejected the request from ${requestDisplayName(request)}.`);
+			setNotice(messageRef("common.accessRequestRejected", { name: requestDisplayName(request) }));
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 409) {
 				announceAccessRequestsChanged();
 				await refreshOwnerData();
-				setNotice("That request was already handled. The list has been refreshed.");
+				setNotice(messageRef("common.accessRequestAlreadyHandled"));
 			} else {
 				setError(describeOwnerError(e));
 			}
@@ -1301,7 +1305,7 @@ function GroupTabs(props: GroupTabsProps) {
 					class={tabBtnClass(props.activeTab === id)}
 					aria-label={
 						id === "requests" && props.requestsCount
-							? `Access requests, ${props.requestsCount} pending`
+							? t("common.accessRequestsTabPending", { count: props.requestsCount })
 							: undefined
 					}
 					onClick={() => props.onSelect(id)}

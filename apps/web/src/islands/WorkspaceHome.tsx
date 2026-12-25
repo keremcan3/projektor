@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { t } from "../i18n";
 import { apiFetch } from "../utils/api-client";
 import { resolveWorkspaceSlug } from "../utils/workspace";
 import ProjectList from "./ProjectList";
@@ -45,8 +46,8 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 	if (loading && workspaces === null) {
 		return (
 			<>
-				<PageHeader title="Projects" />
-				<Loading text="Loading your workspaces…" />
+				<PageHeader titleKey="pages.home.heading" />
+				<Loading text={t("common.loadingWorkspaces")} />
 			</>
 		);
 	}
@@ -54,10 +55,10 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 	if (error) {
 		return (
 			<>
-				<PageHeader title="Projects" />
-				<FormError class="mb-3">Failed to load your workspaces: {error}</FormError>
+				<PageHeader titleKey="pages.home.heading" />
+				<FormError class="mb-3">{t("common.loadWorkspacesFailed", { error })}</FormError>
 				<Button variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-					Try again
+					{t("common.tryAgain")}
 				</Button>
 			</>
 		);
@@ -67,8 +68,8 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 		return (
 			<>
 				<PageHeader
-					title="Request workspace access"
-					description="You’re signed in but not a member of any workspace yet. Ask an owner to add you."
+					titleKey="common.requestWorkspaceAccess"
+					descriptionKey="common.requestWorkspaceAccessDescription"
 				/>
 				<RequestAccessPanel workspaceSlug={workspaceSlug} />
 			</>
@@ -77,7 +78,7 @@ export default function WorkspaceHome({ workspaceSlug }: { workspaceSlug?: strin
 
 	return (
 		<>
-			<PageHeader title="Projects" />
+			<PageHeader titleKey="pages.home.heading" />
 			<ProjectList workspaceSlug={workspaceSlug} />
 		</>
 	);

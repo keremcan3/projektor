@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { messageRef, renderUiError, t, type UiError } from "../i18n";
 import { formatDateTime } from "../lib/date";
 import {
 	describeRequesterError,
@@ -15,6 +16,7 @@ import { CheckIcon } from "./ui/icons";
 
 const CARD = "border border-border rounded-lg bg-surface p-4 max-w-2xl";
 const SLUG_PATTERN = /^[a-z0-9-]{2,50}$/;
+const EXAMPLE_WORKSPACE_SLUG = "projektor";
 
 interface PendingRequest {
 	workspaceSlug: string;
@@ -23,10 +25,10 @@ interface PendingRequest {
 	alreadyPending: boolean;
 }
 
-function validateSlug(value: string): string | null {
-	if (!value) return "Enter the workspace slug.";
+function validateSlug(value: string): UiError | null {
+	if (!value) return messageRef("common.workspaceSlugRequired");
 	if (!SLUG_PATTERN.test(value)) {
-		return "Use 2–50 lowercase letters, numbers or dashes.";
+		return messageRef("common.workspaceSlugInvalid");
 	}
 	return null;
 }
@@ -35,7 +37,7 @@ export default function RequestAccessPanel({ workspaceSlug }: { workspaceSlug?: 
 	const [slug, setSlug] = useState(workspaceSlug ?? "");
 	const [message, setMessage] = useState("");
 	const [submitting, setSubmitting] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<UiError | null>(null);
 	const [pending, setPending] = useState<PendingRequest | null>(null);
 
 	useEffect(() => {
@@ -91,25 +93,27 @@ export default function RequestAccessPanel({ workspaceSlug }: { workspaceSlug?: 
 					<div class="flex items-center gap-2">
 						<CheckIcon className="h-5 w-5" aria-hidden="true" />
 						<h2 id="access-request-pending-heading" class="section-title m-0">
-							{pending.alreadyPending ? "Access request already pending" : "Access request sent"}
+							{pending.alreadyPending
+								? t("common.accessRequestAlreadyPending")
+								: t("common.accessRequestSent")}
 						</h2>
 					</div>
 					<p class="m-0 text-sm text-text-base">
 						{pending.alreadyPending ? (
 							<>
-								You already asked to join <strong>{pending.workspaceSlug}</strong>. A workspace
-								owner needs to approve it before you can access it.
+								{t("common.alreadyAskedToJoin")} <strong>{pending.workspaceSlug}</strong>
+								{t("common.alreadyAskedToJoinAfter")}
 							</>
 						) : (
 							<>
-								Your request to join <strong>{pending.workspaceSlug}</strong> is pending. A
-								workspace owner needs to approve it before you can access it.
+								{t("common.requestToJoin")} <strong>{pending.workspaceSlug}</strong>
+								{t("common.requestToJoinAfter")}
 							</>
 						)}
 					</p>
 					{pending.createdAt !== undefined && (
 						<p class="m-0 text-xs text-text-muted">
-							Sent{" "}
+							{t("common.sent")}{" "}
 							<time dateTime={new Date(pending.createdAt * 1000).toISOString()}>
 								{formatDateTime(pending.createdAt)}
 							</time>
@@ -118,12 +122,12 @@ export default function RequestAccessPanel({ workspaceSlug }: { workspaceSlug?: 
 					)}
 					{pending.message && (
 						<p class="m-0 text-sm text-text-muted whitespace-pre-wrap break-words">
-							Your note: {pending.message}
+							{t("common.yourNote")} {pending.message}
 						</p>
 					)}
 					<div class="mt-2">
 						<Button variant="outline" onClick={startAnother}>
-							Request a different workspace
+							{t("common.requestDifferentWorkspace")}
 						</Button>
 					</div>
 				</div>
@@ -134,25 +138,22 @@ export default function RequestAccessPanel({ workspaceSlug }: { workspaceSlug?: 
 	return (
 		<section class={CARD} aria-labelledby="request-access-heading">
 			<h2 id="request-access-heading" class="section-title m-0 mb-1">
-				Ask to join a workspace
+				{t("common.askToJoinWorkspace")}
 			</h2>
-			<p class="m-0 mb-4 text-sm text-text-muted">
-				Enter the workspace slug (the short name in its URL) and an optional note for the owner.
-				Submitting a request does not grant access; an owner has to approve it.
-			</p>
+			<p class="m-0 mb-4 text-sm text-text-muted">{t("common.askToJoinWorkspaceDescription")}</p>
 			<form onSubmit={submit} noValidate>
 				<Field
-					label="Workspace slug"
+					label={t("common.workspaceSlug")}
 					htmlFor="access-request-workspace-slug"
 					required
-					help="The short name from the workspace URL, for example projektor."
+					help={t("common.workspaceSlugHelp", { example: EXAMPLE_WORKSPACE_SLUG })}
 				>
 					<Input
 						id="access-request-workspace-slug"
 						name="workspaceSlug"
 						value={slug}
 						maxLength={50}
-						placeholder="projektor"
+						placeholder={EXAMPLE_WORKSPACE_SLUG}
 						autoCapitalize="none"
 						autoCorrect="off"
 						spellcheck={false}
@@ -167,9 +168,9 @@ export default function RequestAccessPanel({ workspaceSlug }: { workspaceSlug?: 
 					/>
 				</Field>
 				<Field
-					label="Note for the owner (optional)"
+					label={t("common.noteForOwnerOptional")}
 					htmlFor="access-request-message"
-					help="Optional — a short reason helps the owner decide."
+					help={t("common.noteForOwnerHelp")}
 				>
 					<Textarea
 						id="access-request-message"
@@ -177,18 +178,18 @@ export default function RequestAccessPanel({ workspaceSlug }: { workspaceSlug?: 
 						value={message}
 						rows={3}
 						maxLength={500}
-						placeholder="Tell the owner why you need access"
+						placeholder={t("common.noteForOwnerPlaceholder")}
 						disabled={submitting}
 						onInput={(e) => setMessage((e.target as HTMLTextAreaElement).value)}
 					/>
 				</Field>
 				{error && (
 					<FormError id="access-request-error" class="mb-3">
-						{error}
+						{renderUiError(error)}
 					</FormError>
 				)}
 				<Button type="submit" variant="primary" disabled={submitting}>
-					{submitting ? "Sending request…" : "Request access"}
+					{submitting ? t("common.sendingRequest") : t("common.requestAccess")}
 				</Button>
 			</form>
 		</section>
