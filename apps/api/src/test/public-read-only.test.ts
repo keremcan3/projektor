@@ -53,6 +53,9 @@ const HAND_WRITTEN_WRITES = [
 	"POST /api/push/subscriptions/remove",
 	"POST /api/push/subscriptions/check",
 	"PUT /api/push/preferences/:projectId",
+	// Deployment-admin push offboarding is also a human-session write; the anonymous
+	// viewer is refused before the route runs.
+	"POST /api/admin/push/revoke",
 	"POST /api/workspaces/:slug/brand/logo",
 	"POST /api/workspaces/:slug/tokens",
 ];

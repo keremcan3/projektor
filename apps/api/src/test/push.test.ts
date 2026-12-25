@@ -4,6 +4,7 @@ import { deleteProject } from "../services/projects";
 import {
 	checkPushSubscription,
 	MAX_PUSH_DEVICES_PER_USER,
+	notifyIssueAssignment,
 	registerPushSubscription,
 	removePushSubscription,
 } from "../services/push";
@@ -12,10 +13,12 @@ import { deleteWorkspace, removeMember } from "../services/workspaces";
 import {
 	authHeaders,
 	seedGroupGrant,
+	seedIssue,
 	seedMember,
 	seedProject,
 	seedToken,
 	seedUser,
+	seedUserToken,
 	seedWorkspace,
 } from "./helpers";
 import {
@@ -24,6 +27,7 @@ import {
 	seedPushFixture,
 	seedPushPreference,
 	seedPushSubscription,
+	stubPushFetch,
 	subscriptionRow,
 	UA_AUTH,
 	UA_PUBLIC,
@@ -138,6 +142,7 @@ describe("POST /api/push/subscriptions (human browser session only)", () => {
 			.bind(endpoint)
 			.all<{
 				id: string;
+				workspace_id: string;
 				user_id: string;
 				p256dh: string;
 				auth: string;
@@ -145,6 +150,7 @@ describe("POST /api/push/subscriptions (human browser session only)", () => {
 			}>();
 		expect(rows.results).toHaveLength(1);
 		expect(rows.results[0]).toMatchObject({
+			workspace_id: f.workspace.id,
 			user_id: f.member.id,
 			p256dh: UA_PUBLIC,
 			auth: UA_AUTH,
@@ -175,14 +181,14 @@ describe("POST /api/push/subscriptions (human browser session only)", () => {
 			method: "POST",
 			body: JSON.stringify({ endpoint }),
 		});
-		expect(await json(owned)).toEqual({ owned: true });
+		expect(await json(owned)).toEqual({ owned: true, deliveryPaused: false });
 		const notOwned = await humanFetch("/api/push/subscriptions/check", f.other.email, f.slug, {
 			method: "POST",
 			body: JSON.stringify({ endpoint }),
 		});
 		const notOwnedBody = await json(notOwned);
-		expect(notOwnedBody).toEqual({ owned: false });
-		expect(Object.keys(notOwnedBody)).toEqual(["owned"]);
+		expect(notOwnedBody).toEqual({ owned: false, deliveryPaused: false });
+		expect(Object.keys(notOwnedBody)).toEqual(["owned", "deliveryPaused"]);
 
 		// Removing as someone else is a no-op for the owner's row.
 		const foreignRemove = await humanFetch(
@@ -217,7 +223,7 @@ describe("POST /api/push/subscriptions (human browser session only)", () => {
 			f.slug,
 			{ method: "POST", body: JSON.stringify({ endpoint }) }
 		);
-		expect(await json(checkAfterRemove)).toEqual({ owned: false });
+		expect(await json(checkAfterRemove)).toEqual({ owned: false, deliveryPaused: false });
 	});
 
 	it("rejects disallowed endpoints, malformed keys and oversized bodies", async () => {
@@ -272,7 +278,7 @@ describe("POST /api/push/subscriptions (human browser session only)", () => {
 		const existing = [];
 		for (let i = 0; i < MAX_PUSH_DEVICES_PER_USER; i++) {
 			existing.push(
-				await seedPushSubscription(f.member.id, {
+				await seedPushSubscription(f.workspace.id, f.member.id, {
 					failureCount: i === 0 ? 2 : 0,
 				})
 			);
@@ -439,21 +445,23 @@ describe("Push project preferences", () => {
 });
 
 describe("Push cleanup on member, project and workspace deletion", () => {
-	it("removes a removed member's project preferences, keeping user-owned devices", async () => {
+	it("removes the removed member's preferences and devices for that workspace, keeping other workspaces", async () => {
 		const f = await seedPushFixture();
 		const target = await seedProjectMember(f.workspace.id, f.project.id, "member");
-		const device = await seedPushSubscription(target.id);
+		const deviceA = await seedPushSubscription(f.workspace.id, target.id);
 		await seedPushPreference(f.workspace.id, target.id, f.project.id, false);
 
 		const otherWorkspace = await seedWorkspace(`other-${crypto.randomUUID().slice(0, 8)}`);
 		const otherProject = await seedProject(otherWorkspace.id, "OTHER");
 		await seedMember(otherWorkspace.id, target.id, "member");
 		await seedGroupGrant(otherWorkspace.id, target.id, otherProject.id, "member");
+		const deviceB = await seedPushSubscription(otherWorkspace.id, target.id);
 		await seedPushPreference(otherWorkspace.id, target.id, otherProject.id, false);
 
 		await removeMember(pushCtx(f, f.owner.id, { role: "owner" }), target.id);
 
-		expect(await subscriptionRow(device.id)).not.toBeNull();
+		expect(await subscriptionRow(deviceA.id)).toBeNull();
+		expect(await subscriptionRow(deviceB.id)).not.toBeNull();
 		const prefs = await env.DB.prepare(
 			"SELECT COUNT(*) AS n FROM push_project_preferences WHERE workspace_id = ? AND user_id = ?"
 		)
@@ -468,11 +476,42 @@ describe("Push cleanup on member, project and workspace deletion", () => {
 		expect(otherPrefs?.n).toBe(1);
 	});
 
+	it("removes all remaining devices when the last membership is removed", async () => {
+		const f = await seedPushFixture();
+		const target = await seedProjectMember(f.workspace.id, f.project.id);
+		const deviceA = await seedPushSubscription(f.workspace.id, target.id);
+		const otherWorkspace = await seedWorkspace(`other-${crypto.randomUUID().slice(0, 8)}`);
+		const staleDevice = await seedPushSubscription(otherWorkspace.id, target.id);
+
+		await removeMember(pushCtx(f, f.owner.id, { role: "owner" }), target.id);
+
+		expect(await subscriptionRow(deviceA.id)).toBeNull();
+		expect(await subscriptionRow(staleDevice.id)).toBeNull();
+	});
+
+	it("refused last-owner removal deletes no preferences or devices", async () => {
+		const f = await seedPushFixture();
+		const device = await seedPushSubscription(f.workspace.id, f.owner.id);
+		await seedPushPreference(f.workspace.id, f.owner.id, f.project.id, false);
+
+		await expect(
+			removeMember(pushCtx(f, f.member.id, { role: "owner" }), f.owner.id)
+		).rejects.toMatchObject({ kind: "conflict" });
+
+		expect(await subscriptionRow(device.id)).not.toBeNull();
+		const prefs = await env.DB.prepare(
+			"SELECT COUNT(*) AS n FROM push_project_preferences WHERE workspace_id = ? AND user_id = ?"
+		)
+			.bind(f.workspace.id, f.owner.id)
+			.first<{ n: number }>();
+		expect(prefs?.n).toBe(1);
+	});
+
 	it("removes project preferences when a project is deleted, leaving devices intact", async () => {
 		const f = await seedPushFixture();
 		const extra = await seedProject(f.workspace.id, "EXTRA");
 		await seedPushPreference(f.workspace.id, f.member.id, extra.id, false);
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 
 		await deleteProject(pushCtx(f, f.owner.id, { role: "owner" }), extra.id);
 
@@ -485,17 +524,18 @@ describe("Push cleanup on member, project and workspace deletion", () => {
 		expect(await subscriptionRow(device.id)).not.toBeNull();
 	});
 
-	it("removes workspace preferences when a workspace is deleted, keeping user-owned devices", async () => {
+	it("removes workspace subscriptions and preferences when a workspace is deleted", async () => {
 		const workspace = await seedWorkspace(`del-${crypto.randomUUID().slice(0, 8)}`);
 		const owner = await seedUser(`del-owner-${crypto.randomUUID().slice(0, 8)}@example.com`);
 		await seedMember(workspace.id, owner.id, "owner");
-		const subscription = await seedPushSubscription(owner.id);
+		const subscription = await seedPushSubscription(workspace.id, owner.id);
 		// deleteWorkspace refuses while the workspace has projects, so the preference row
 		// points at a project in another workspace — the workspace sweep must still remove
 		// it by workspace_id.
 		const otherWorkspace = await seedWorkspace(`other-${crypto.randomUUID().slice(0, 8)}`);
 		const otherProject = await seedProject(otherWorkspace.id, "OTHER");
 		await seedPushPreference(workspace.id, owner.id, otherProject.id, false);
+		const otherDevice = await seedPushSubscription(otherWorkspace.id, owner.id);
 
 		const ctx: ServiceCtx = {
 			db: env.DB,
@@ -509,12 +549,91 @@ describe("Push cleanup on member, project and workspace deletion", () => {
 		} as ServiceCtx;
 		await deleteWorkspace(ctx, workspace.slug, "projektor");
 
-		expect(await subscriptionRow(subscription.id)).not.toBeNull();
+		expect(await subscriptionRow(subscription.id)).toBeNull();
+		expect(await subscriptionRow(otherDevice.id)).not.toBeNull();
 		const prefs = await env.DB.prepare(
 			"SELECT COUNT(*) AS n FROM push_project_preferences WHERE workspace_id = ?"
 		)
 			.bind(workspace.id)
 			.first<{ n: number }>();
 		expect(prefs?.n).toBe(0);
+	});
+});
+
+describe("Push click access boundary after a cross-site registration (finding 2)", () => {
+	it("delivers on site B, then returns 404 for both workspace headers after project access is revoked", async () => {
+		const f = await seedPushFixture();
+		const siteB = await seedWorkspace(`site-b-${crypto.randomUUID().slice(0, 8)}`);
+		const projectB = await seedProject(siteB.id, "SITEB");
+		const ownerB = await seedUser(`owner-b-${crypto.randomUUID().slice(0, 8)}@example.com`);
+		await seedMember(siteB.id, ownerB.id, "owner");
+		await seedMember(siteB.id, f.member.id, "member");
+		await seedGroupGrant(siteB.id, f.member.id, projectB.id, "member");
+		const issue = await seedIssue(siteB.id, projectB.id, ownerB.id, {
+			title: "Site B secret title",
+		});
+		const deviceB = await seedPushSubscription(siteB.id, f.member.id);
+		const token = await seedUserToken(f.member.id);
+		const ctxB = pushCtx({ workspace: { id: siteB.id } }, ownerB.id, { role: "owner" });
+
+		await resetRateLimits();
+		const first = await SELF.fetch(`http://localhost/api/issues/${issue.id}`, {
+			headers: { Authorization: `Bearer ${token}`, "X-Workspace-Slug": siteB.slug },
+		});
+		expect(first.status).toBe(200);
+		expect(((await first.json()) as { title: string }).title).toBe("Site B secret title");
+		const etag = first.headers.get("etag");
+
+		// Before access loss, site B's device receives the site B event.
+		const fetchMock = stubPushFetch(201);
+		await notifyIssueAssignment(ctxB, {
+			projectId: projectB.id,
+			issueId: issue.id,
+			assigneeIds: [f.member.id],
+		});
+		expect(fetchMock.mock.calls[0]![0]).toBe(deviceB.endpoint);
+
+		await env.DB.prepare(
+			"DELETE FROM group_project_grants WHERE project_id = ? AND group_id IN (SELECT group_id FROM user_group_members WHERE user_id = ?)"
+		)
+			.bind(projectB.id, f.member.id)
+			.run();
+
+		// Clicking the notification re-reads the issue with the B site header. The old
+		// ETag must not turn that into a cached 200/304, and no title may leak.
+		await resetRateLimits();
+		const bHeaders: Record<string, string> = {
+			Authorization: `Bearer ${token}`,
+			"X-Workspace-Slug": siteB.slug,
+		};
+		if (etag) bHeaders["If-None-Match"] = etag;
+		const deniedB = await SELF.fetch(`http://localhost/api/issues/${issue.id}`, {
+			headers: bHeaders,
+		});
+		expect(deniedB.status).toBe(404);
+		expect(await deniedB.text()).not.toContain("Site B secret title");
+
+		// The same issue fetched under site A is also not available there.
+		await resetRateLimits();
+		const deniedA = await SELF.fetch(`http://localhost/api/issues/${issue.id}`, {
+			headers: { Authorization: `Bearer ${token}`, "X-Workspace-Slug": f.slug },
+		});
+		expect(deniedA.status).toBe(404);
+		expect(await deniedA.text()).not.toContain("Site B secret title");
+
+		// The issue itself still exists in B; only the access boundary changed.
+		const still = await env.DB.prepare("SELECT title FROM issues WHERE id = ?")
+			.bind(issue.id)
+			.first<{ title: string }>();
+		expect(still?.title).toBe("Site B secret title");
+
+		// Later site B events for the same user deliver nothing after access is revoked.
+		fetchMock.mockClear();
+		await notifyIssueAssignment(ctxB, {
+			projectId: projectB.id,
+			issueId: crypto.randomUUID(),
+			assigneeIds: [f.member.id],
+		});
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });

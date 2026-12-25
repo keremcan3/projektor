@@ -3,13 +3,17 @@ import { users, workspaces } from "./core";
 import { projects } from "./issues";
 
 // RFC #613: opt-in browser Web Push. A device subscription belongs to the signed-in
-// person and is globally unique by endpoint (one browser cannot be bound to two users or
-// deliver twice for two workspaces). Preferences are the per-workspace/project switch.
+// person and is bound to the workspace/site it was registered on; endpoint is globally
+// unique (one browser endpoint is bound to one user and one workspace at a time, and a
+// same-user re-registration rebinds it). Preferences are the per-workspace/project switch.
 // No content or delivery history is stored.
 export const pushSubscriptions = sqliteTable(
 	"push_subscriptions",
 	{
 		id: text("id").primaryKey(),
+		workspaceId: text("workspace_id")
+			.notNull()
+			.references(() => workspaces.id, { onDelete: "cascade" }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => users.id, { onDelete: "cascade" }),
@@ -29,6 +33,7 @@ export const pushSubscriptions = sqliteTable(
 	},
 	(t) => ({
 		userIdx: index("push_subscriptions_user_idx").on(t.userId),
+		wsUserIdx: index("push_subscriptions_ws_user_idx").on(t.workspaceId, t.userId),
 	})
 );
 

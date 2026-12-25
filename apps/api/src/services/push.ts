@@ -14,6 +14,7 @@ import {
 	PushProjectPreferenceSchema,
 	RegisterPushSubscriptionSchema,
 	RemovePushSubscriptionSchema,
+	RevokePushSubscriptionsSchema,
 } from "../schemas/push";
 import { assertProjectAccess, projectAccessByUser, visibleProjectPredicate } from "./access";
 import { ConflictError, ForbiddenError, ValidationError } from "./errors";
@@ -68,51 +69,78 @@ export async function registerPushSubscription(
 	const keys = await validateSubscriptionKeys(parsed.data.keys.p256dh, parsed.data.keys.auth);
 	if (!keys.ok) throw fieldError(keys.field, keys.message);
 
-	// Device cap: distinct endpoints the user owns, across every workspace.
-	const existing = await ctx.db
-		.prepare("SELECT DISTINCT endpoint FROM push_subscriptions WHERE user_id = ?")
-		.bind(ctx.userId)
-		.all<{ endpoint: string }>();
-	const knownEndpoints = new Set((existing.results ?? []).map((row) => row.endpoint));
-	if (!knownEndpoints.has(endpoint) && knownEndpoints.size >= MAX_PUSH_DEVICES_PER_USER) {
-		throw new ConflictError("Too many notification devices registered");
-	}
-
-	// One row per endpoint, owned by the signed-in user. Only the same user may update an
-	// existing endpoint row; another user's row is a conflict, never a silent takeover
-	// (a shared browser must clean up on logout/account switch before re-registering).
+	// One atomic D1 batch: first drop this user's expired devices, then conditionally
+	// upsert the endpoint bound to the workspace/site this request is scoped to. The quota
+	// guard is inside the INSERT ... SELECT, so two concurrent registrations cannot both
+	// read "7 of 8" and leave 9 rows; the cap counts the user's devices across every site.
+	// Renewing an endpoint this user already owns is always allowed (even at the cap) and
+	// resets its delivery failure state; a same-user conflict rebinds it to the current
+	// workspace. Another user's endpoint remains a conflict.
+	//
+	// D1 executes a batch as one atomic transaction on the single writer, so the cleanup
+	// and the guarded upsert observe and commit together.
 	const now = nowSeconds();
-	const row = await ctx.db
-		.prepare(
-			`INSERT INTO push_subscriptions
-			   (id, user_id, endpoint, p256dh, auth, expiration_time, created_at, updated_at, failure_count)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-			 ON CONFLICT(endpoint) DO UPDATE SET
-			   p256dh = excluded.p256dh,
-			   auth = excluded.auth,
-			   expiration_time = excluded.expiration_time,
-			   updated_at = excluded.updated_at,
-			   failure_count = 0,
-			   last_failure_at = NULL,
-			   last_status_code = NULL
-			 WHERE push_subscriptions.user_id = excluded.user_id
-			 RETURNING user_id`
-		)
-		.bind(
-			crypto.randomUUID(),
-			ctx.userId,
-			endpoint,
-			keys.p256dh,
-			keys.auth,
-			parsed.data.expirationTime,
-			now,
-			now
-		)
+	const nowMs = Date.now();
+	const results = await ctx.db.batch([
+		ctx.db
+			.prepare(
+				`DELETE FROM push_subscriptions
+				  WHERE user_id = ? AND expiration_time IS NOT NULL AND expiration_time <= ?`
+			)
+			.bind(ctx.userId, nowMs),
+		ctx.db
+			.prepare(
+				`INSERT INTO push_subscriptions
+				   (id, workspace_id, user_id, endpoint, p256dh, auth, expiration_time, created_at,
+				    updated_at, failure_count)
+				 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0
+				  WHERE (
+				    (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?) < ?
+				    OR EXISTS (
+				      SELECT 1 FROM push_subscriptions WHERE user_id = ? AND endpoint = ?
+				    )
+				  )
+				 ON CONFLICT(endpoint) DO UPDATE SET
+				   workspace_id = excluded.workspace_id,
+				   p256dh = excluded.p256dh,
+				   auth = excluded.auth,
+				   expiration_time = excluded.expiration_time,
+				   updated_at = excluded.updated_at,
+				   failure_count = 0,
+				   last_failure_at = NULL,
+				   last_status_code = NULL
+				 WHERE push_subscriptions.user_id = excluded.user_id
+				 RETURNING user_id`
+			)
+			.bind(
+				crypto.randomUUID(),
+				ctx.workspaceId,
+				ctx.userId,
+				endpoint,
+				keys.p256dh,
+				keys.auth,
+				parsed.data.expirationTime,
+				now,
+				now,
+				ctx.userId,
+				MAX_PUSH_DEVICES_PER_USER,
+				ctx.userId,
+				endpoint
+			),
+	]);
+	const inserted = ((results[1]?.results ?? []) as Array<{ user_id: string }>).length > 0;
+	if (inserted) return { ok: true };
+
+	// No row came back: either the endpoint belongs to another user, or the caller is at
+	// the eight-device cap. Distinguish only on this rare failure path.
+	const existingOwner = await ctx.db
+		.prepare("SELECT user_id FROM push_subscriptions WHERE endpoint = ? LIMIT 1")
+		.bind(endpoint)
 		.first<{ user_id: string }>();
-	if (!row) {
+	if (existingOwner && existingOwner.user_id !== ctx.userId) {
 		throw new ConflictError("This push subscription is already registered to another user");
 	}
-	return { ok: true };
+	throw new ConflictError("Too many notification devices registered");
 }
 
 export async function removePushSubscription(
@@ -124,12 +152,14 @@ export async function removePushSubscription(
 	if (!parsed.success) throw new ValidationError(parsed.error.flatten());
 	const raw = parsed.data.endpoint.trim();
 	// Removal also cleans up an endpoint that is no longer in the allowlist (e.g. after
-	// narrowing it) by matching the stored string exactly. Devices are user-owned, so
-	// this removes the signed-in user's association in every workspace at once.
+	// narrowing it) by matching the stored string exactly. Devices are registered per
+	// workspace/site, so removal is scoped to the current workspace only.
 	const endpoint = normalizePushEndpoint(raw) ?? raw;
 	await ctx.db
-		.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?")
-		.bind(ctx.userId, endpoint)
+		.prepare(
+			"DELETE FROM push_subscriptions WHERE workspace_id = ? AND user_id = ? AND endpoint = ?"
+		)
+		.bind(ctx.workspaceId, ctx.userId, endpoint)
 		.run();
 	return { ok: true };
 }
@@ -137,18 +167,65 @@ export async function removePushSubscription(
 export async function checkPushSubscription(
 	ctx: ServiceCtx,
 	input: unknown
-): Promise<{ owned: boolean }> {
+): Promise<{ owned: boolean; deliveryPaused: boolean }> {
 	requireHumanSession(ctx);
 	const parsed = CheckPushSubscriptionSchema.safeParse(input ?? {});
 	if (!parsed.success) throw new ValidationError(parsed.error.flatten());
 	const raw = parsed.data.endpoint.trim();
 	const endpoint = normalizePushEndpoint(raw) ?? raw;
-	// Ownership is a property of the signed-in person's device, not one workspace.
+	// Ownership is workspace-scoped: the same browser can be registered on two sites, and
+	// a check from one site must not report another site's device as owned.
 	const row = await ctx.db
-		.prepare("SELECT 1 AS owned FROM push_subscriptions WHERE user_id = ? AND endpoint = ? LIMIT 1")
-		.bind(ctx.userId, endpoint)
-		.first<{ owned: number }>();
-	return { owned: row !== null };
+		.prepare(
+			`SELECT failure_count FROM push_subscriptions
+			  WHERE workspace_id = ? AND user_id = ? AND endpoint = ?
+			  LIMIT 1`
+		)
+		.bind(ctx.workspaceId, ctx.userId, endpoint)
+		.first<{ failure_count: number }>();
+	if (!row) return { owned: false, deliveryPaused: false };
+	// Mirrors the sender: after MAX_PUSH_FAILURES consecutive failures it skips this device
+	// until the client re-registers the same endpoint (which resets failure_count).
+	return { owned: true, deliveryPaused: row.failure_count >= MAX_PUSH_FAILURES };
+}
+
+/**
+ * RFC #613 / finding 6: deployment-admin offboarding action. Deletes every browser push
+ * subscription for one email across all workspaces in this deployment. Only an
+ * interactive human session whose email is in ADMIN_EMAILS may call it; memberships,
+ * API tokens, OAuth grants and project preferences are intentionally not touched. An
+ * unknown email is a successful no-op, so repeated offboarding is safe. The response
+ * never contains endpoints, keys, user ids or failure state.
+ */
+export async function revokePushSubscriptions(
+	ctx: ServiceCtx,
+	input: unknown
+): Promise<{ ok: true; revokedDevices: number }> {
+	requireHumanSession(ctx);
+	if (!ctx.config?.deploymentAdmin) {
+		throw new ForbiddenError("Only deployment admins (ADMIN_EMAILS) can revoke push notifications");
+	}
+	const parsed = RevokePushSubscriptionsSchema.safeParse(input ?? {});
+	if (!parsed.success) throw new ValidationError(parsed.error.flatten());
+	// users.email is unique by binary comparison, so the same address can exist in more
+	// than one casing. Match every such user row (the documented D1 fallback deletes all
+	// of them too) and chunk the device delete to stay under D1's bound-parameter limit.
+	const users = await ctx.db
+		.prepare("SELECT id FROM users WHERE lower(email) = lower(?)")
+		.bind(parsed.data.email)
+		.all<{ id: string }>();
+	const userIds = (users.results ?? []).map((row) => row.id);
+	let revokedDevices = 0;
+	await inChunks(userIds, async (chunk) => {
+		const placeholders = chunk.map(() => "?").join(", ");
+		const result = await ctx.db
+			.prepare(`DELETE FROM push_subscriptions WHERE user_id IN (${placeholders})`)
+			.bind(...chunk)
+			.run();
+		revokedDevices += result.meta.changes ?? 0;
+		return [];
+	});
+	return { ok: true, revokedDevices };
 }
 
 // ---------------------------------------------------------------------------
@@ -542,15 +619,15 @@ async function loadSubscriptions(
 				`SELECT id, user_id, endpoint, p256dh, auth, expiration_time, failure_count,
 				        created_at
 				   FROM push_subscriptions
-				  WHERE user_id IN (${placeholders})
+				  WHERE workspace_id = ? AND user_id IN (${placeholders})
 				  ORDER BY created_at, id`
 			)
-			.bind(...chunk)
+			.bind(ctx.workspaceId, ...chunk)
 			.all<SubscriptionRow>();
 		return results ?? [];
 	});
-	// Devices are user-owned across workspaces; the workspace boundary is enforced above
-	// (recipients were membership/visibility/preference checked for this workspace).
+	// Devices are bound to the workspace/site they were registered on: an event in workspace
+	// A must never select a device registered on site B, even for a user who belongs to both.
 	return rows.sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id));
 }
 

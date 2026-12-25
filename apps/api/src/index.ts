@@ -29,6 +29,7 @@ import {
 	tokenEndpointRateLimited,
 } from "./oauth/provider";
 import { buildOpenApi } from "./openapi";
+import { adminPushRouter } from "./routes/admin-push";
 import { agentMessagesRouter } from "./routes/agent-messages";
 import { agentsRouter } from "./routes/agents";
 import { authRouter } from "./routes/auth";
@@ -386,6 +387,7 @@ app.route("/api/agent-messages", agentMessagesRouter);
 app.route("/api/workflow", workflowRouter);
 app.route("/api/playbooks", playbooksRouter);
 app.route("/api/admin", resourceLimitsRouter);
+app.route("/api/admin", adminPushRouter);
 app.route("/api/push", pushRouter);
 app.route("/api", realtimeRouter);
 

@@ -8,7 +8,7 @@ import {
 	notifyIssueReply,
 	PUSH_COALESCE_WINDOW_SECS,
 } from "../services/push";
-import { seedIssue } from "./helpers";
+import { seedIssue, seedWorkspace } from "./helpers";
 import {
 	decryptPushBody,
 	hubWithPresence,
@@ -39,7 +39,7 @@ describe("Push coalescing (RATE_LIMITER DO, user+issue window)", () => {
 		const issueB = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Coalesce B",
 		});
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 		const ctx = pushCtx(f, f.owner.id, { role: "owner" });
 
@@ -97,7 +97,7 @@ describe("Push coalescing (RATE_LIMITER DO, user+issue window)", () => {
 			assigneeIds: [f.member.id],
 		});
 		expect(fetchMock).not.toHaveBeenCalled();
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		await notifyIssueAssignment(ctx, {
 			projectId: f.project.id,
 			issueId: issue.id,
@@ -155,7 +155,7 @@ describe("Push coalescing (RATE_LIMITER DO, user+issue window)", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "No capability",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 		const ctx = pushCtx(f, f.owner.id, { role: "owner", coalesce: false });
 
@@ -177,7 +177,7 @@ describe("Push coalescing (RATE_LIMITER DO, user+issue window)", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Limiter error",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 		const ctx = pushCtx(f, f.owner.id, { role: "owner", coalesce: "error" });
 
@@ -199,7 +199,7 @@ describe("Push coalescing (RATE_LIMITER DO, user+issue window)", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Missing binding",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 		const ctx = pushCtx(f, f.owner.id, { role: "owner" });
 		const saved = env.RATE_LIMITER;
@@ -227,8 +227,8 @@ describe("Assignment/reply dedupe in one updateIssue", () => {
 		const f = await seedPushFixture();
 		const creator = f.member;
 		const newAssignee = await seedProjectMember(f.workspace.id, f.project.id);
-		const creatorDevice = await seedPushSubscription(creator.id);
-		const newAssigneeDevice = await seedPushSubscription(newAssignee.id);
+		const creatorDevice = await seedPushSubscription(f.workspace.id, creator.id);
+		const newAssigneeDevice = await seedPushSubscription(f.workspace.id, newAssignee.id);
 		const issue = await seedIssue(f.workspace.id, f.project.id, creator.id, {
 			title: "Dedupe update",
 		});
@@ -269,15 +269,20 @@ describe("Assignment/reply dedupe in one updateIssue", () => {
 });
 
 describe("Device-eligible selection and round-robin allocation", () => {
-	it("reaches later device owners even when earlier sorted participants have no devices", async () => {
+	it("skips participants whose only devices are on another site before the recipient cap", async () => {
 		const f = await seedPushFixture();
+		const otherSite = await seedWorkspace(`other-site-${crypto.randomUUID().slice(0, 8)}`);
 		const participants: string[] = [];
 		for (let i = 0; i < 20; i++) {
 			participants.push((await seedProjectMember(f.workspace.id, f.project.id)).id);
 		}
 		participants.sort();
 		const deviceOwner = participants[participants.length - 1]!;
-		const device = await seedPushSubscription(deviceOwner);
+		// Every earlier sorted participant has a device, but only on another workspace/site.
+		for (const id of participants.slice(0, -1)) {
+			await seedPushSubscription(otherSite.id, id);
+		}
+		const device = await seedPushSubscription(f.workspace.id, deviceOwner);
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Later owner",
 		});
@@ -297,7 +302,7 @@ describe("Device-eligible selection and round-robin allocation", () => {
 		const participants: Array<{ id: string; endpoint: string }> = [];
 		for (let i = 0; i < MAX_PUSH_RECIPIENTS_PER_EVENT + 3; i++) {
 			const member = await seedProjectMember(f.workspace.id, f.project.id);
-			const device = await seedPushSubscription(member.id);
+			const device = await seedPushSubscription(f.workspace.id, member.id);
 			participants.push({ id: member.id, endpoint: device.endpoint });
 		}
 		participants.sort((a, b) => a.id.localeCompare(b.id));
@@ -338,7 +343,7 @@ describe("Device-eligible selection and round-robin allocation", () => {
 			for (let i = 0; i < recipient.deviceCount; i++) {
 				const endpoint = `https://fcm.googleapis.com/fcm/send/${recipient.id}-${i}`;
 				recipient.endpoints.push(endpoint);
-				await seedPushSubscription(recipient.id, { endpoint });
+				await seedPushSubscription(f.workspace.id, recipient.id, { endpoint });
 			}
 		}
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {

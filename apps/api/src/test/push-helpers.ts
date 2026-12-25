@@ -50,6 +50,7 @@ export async function seedProjectMember(
 }
 
 export async function seedPushSubscription(
+	workspaceId: string,
 	userId: string,
 	opts?: Readonly<{
 		endpoint?: string;
@@ -63,12 +64,13 @@ export async function seedPushSubscription(
 	const now = opts?.createdAt ?? Math.floor(Date.now() / 1000);
 	await env.DB.prepare(
 		`INSERT INTO push_subscriptions
-		   (id, user_id, endpoint, p256dh, auth, expiration_time, created_at, updated_at,
-		    failure_count)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		   (id, workspace_id, user_id, endpoint, p256dh, auth, expiration_time, created_at,
+		    updated_at, failure_count)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	)
 		.bind(
 			id,
+			workspaceId,
 			userId,
 			endpoint,
 			UA_PUBLIC,

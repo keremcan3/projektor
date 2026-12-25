@@ -273,11 +273,35 @@ export async function removeMember(ctx: ServiceCtx, targetUserId: string) {
 		deleteGroupRowsOfNonMember(ctx.db, ctx.workspaceId, targetUserId),
 		deleteDirectGrantsOfNonMember(ctx.db, ctx.workspaceId, targetUserId),
 		...deleteTokensOfNonMember(ctx, targetUserId),
-		// RFC #613: a removed member's per-project notification preferences in this
-		// workspace go with them. Devices are user-owned across workspaces and stay.
+		// RFC #613: a removed member's notification preferences and devices for this
+		// workspace go with them. The guard keeps a refused (last-owner) removal from
+		// deleting anything. If no workspace membership remains anywhere, drop any
+		// remaining devices too.
 		ctx.db
-			.prepare("DELETE FROM push_project_preferences WHERE workspace_id = ? AND user_id = ?")
+			.prepare(
+				`DELETE FROM push_project_preferences
+				  WHERE workspace_id = ?1 AND user_id = ?2
+				    AND NOT EXISTS (
+				      SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2
+				    )`
+			)
 			.bind(ctx.workspaceId, targetUserId),
+		ctx.db
+			.prepare(
+				`DELETE FROM push_subscriptions
+				  WHERE workspace_id = ?1 AND user_id = ?2
+				    AND NOT EXISTS (
+				      SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2
+				    )`
+			)
+			.bind(ctx.workspaceId, targetUserId),
+		ctx.db
+			.prepare(
+				`DELETE FROM push_subscriptions
+				  WHERE user_id = ?1
+				    AND NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = ?1)`
+			)
+			.bind(targetUserId),
 	]);
 	if (result.meta.changes === 0 && (await orm.$count(schema.workspaceMembers, target)) > 0) {
 		throw new ConflictError(LAST_OWNER);
@@ -465,6 +489,7 @@ const WORKSPACE_CLEANUP_SQL: readonly string[] = [
 	"DELETE FROM provisioning_removals WHERE workspace_id = ?1",
 	"DELETE FROM rank_rebalances WHERE workspace_id = ?1",
 	"DELETE FROM push_project_preferences WHERE workspace_id = ?1",
+	"DELETE FROM push_subscriptions WHERE workspace_id = ?1",
 	"DELETE FROM workspace_members WHERE workspace_id = ?1",
 	"DELETE FROM workspaces WHERE id = ?1",
 ];

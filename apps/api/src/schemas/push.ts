@@ -39,6 +39,12 @@ export const RegisterPushSubscriptionSchema = z
 export const RemovePushSubscriptionSchema = PushEndpointSchema;
 export const CheckPushSubscriptionSchema = PushEndpointSchema;
 
+export const RevokePushSubscriptionsSchema = z
+	.object({
+		email: z.string().trim().email().max(320),
+	})
+	.strict();
+
 export const PushProjectPreferenceSchema = z
 	.object({
 		enabled: z.boolean(),

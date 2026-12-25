@@ -27,7 +27,7 @@ const MAX_PUSH_BODY_BYTES = 4096;
 const PUSH_RATE_LIMIT_MAX = 30;
 const PUSH_RATE_LIMIT_WINDOW_SECS = 60;
 
-async function pushRateLimited(
+export async function pushRateLimited(
 	c: Parameters<typeof ctxFromHono>[0],
 	action: string
 ): Promise<Response | null> {
@@ -79,6 +79,10 @@ router.post("/subscriptions/remove", async (c) => {
 	}
 });
 
+// Response contract: `{ owned: boolean, deliveryPaused: boolean }` — no endpoint or key
+// material is echoed. `deliveryPaused` is true when the signed-in user owns the endpoint
+// but the sender is skipping it after MAX_PUSH_FAILURES consecutive failures; re-registering
+// the same endpoint clears that state.
 router.post("/subscriptions/check", async (c) => {
 	const denied = requireInteractiveHuman(c, HUMAN_PUSH_REQUIRED);
 	if (denied) return denied;

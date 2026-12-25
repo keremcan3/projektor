@@ -8,7 +8,14 @@ import {
 	notifyIssueAssignment,
 	notifyIssueReply,
 } from "../services/push";
-import { seedComment, seedIssue, seedProject, seedWorkspace } from "./helpers";
+import {
+	seedComment,
+	seedGroupGrant,
+	seedIssue,
+	seedMember,
+	seedProject,
+	seedWorkspace,
+} from "./helpers";
 import {
 	decryptPushBody,
 	hubWithPresence,
@@ -65,7 +72,7 @@ describe("Assignment trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Assign me",
 		});
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		const before = await subscriptionRow(device.id);
 		const fetchMock = stubPushFetch(201);
 
@@ -91,7 +98,7 @@ describe("Assignment trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "No success write",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 		const prepareSpy = vi.spyOn(env.DB, "prepare");
 		const batchSpy = vi.spyOn(env.DB, "batch");
@@ -112,7 +119,7 @@ describe("Assignment trigger", () => {
 
 	it("notifies assignees added while creating an issue", async () => {
 		const f = await seedPushFixture();
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		const created = await createIssue(pushCtx(f, f.owner.id, { role: "owner" }), {
@@ -133,7 +140,7 @@ describe("Assignment trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Self and repeat",
 		});
-		await seedPushSubscription(f.owner.id);
+		await seedPushSubscription(f.workspace.id, f.owner.id);
 		const fetchMock = stubPushFetch(201);
 		const ctx = pushCtx(f, f.owner.id, { role: "owner" });
 
@@ -144,7 +151,7 @@ describe("Assignment trigger", () => {
 		// Re-assigning the same person is not a new assignment.
 		await updateIssue(ctx, issue.id, { assigneeIds: [f.member.id] });
 		expect(fetchMock).toHaveBeenCalledTimes(0); // member has no device
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		fetchMock.mockClear();
 		await updateIssue(ctx, issue.id, { assigneeIds: [f.member.id] });
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -166,8 +173,8 @@ describe("Assignment trigger", () => {
 			title: "Grow set",
 			assigneeId: f.member.id,
 		});
-		const memberDevice = await seedPushSubscription(f.member.id);
-		const secondDevice = await seedPushSubscription(second.id);
+		const memberDevice = await seedPushSubscription(f.workspace.id, f.member.id);
+		const secondDevice = await seedPushSubscription(f.workspace.id, second.id);
 		const fetchMock = stubPushFetch(201);
 
 		await updateIssue(pushCtx(f, f.owner.id, { role: "owner" }), issue.id, {
@@ -183,7 +190,7 @@ describe("Assignment trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Gating",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		await seedPushPreference(f.workspace.id, f.member.id, f.project.id, false);
@@ -214,8 +221,8 @@ describe("Assignment trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Two devices",
 		});
-		const first = await seedPushSubscription(f.member.id);
-		const second = await seedPushSubscription(f.member.id);
+		const first = await seedPushSubscription(f.workspace.id, f.member.id);
+		const second = await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		await notifyIssueAssignment(pushCtx(f, f.owner.id, { role: "owner" }), {
@@ -227,14 +234,14 @@ describe("Assignment trigger", () => {
 		expect(endpointsCalled(fetchMock).sort()).toEqual([first.endpoint, second.endpoint].sort());
 	});
 
-	it("delivers a user's device across workspaces but never to an outsider of the event's workspace", async () => {
+	it("delivers to a device on the event's workspace and never to an outsider of that workspace", async () => {
 		const f = await seedPushFixture();
 		const otherWorkspace = await seedWorkspace(`other-${crypto.randomUUID().slice(0, 8)}`);
 		const otherProject = await seedProject(otherWorkspace.id, "OTHER");
 		const otherMember = await seedProjectMember(otherWorkspace.id, otherProject.id);
-		const otherDevice = await seedPushSubscription(otherMember.id);
+		const otherDevice = await seedPushSubscription(otherWorkspace.id, otherMember.id);
 		const outsider = await seedProjectMember(otherWorkspace.id, otherProject.id);
-		await seedPushSubscription(outsider.id);
+		await seedPushSubscription(otherWorkspace.id, outsider.id);
 		const issue = await seedIssue(otherWorkspace.id, otherProject.id, otherMember.id, {
 			title: "Cross workspace",
 		});
@@ -260,6 +267,57 @@ describe("Assignment trigger", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	it("scopes delivery to the workspace/site a device was registered on", async () => {
+		const f = await seedPushFixture();
+		const siteB = await seedWorkspace(`site-b-${crypto.randomUUID().slice(0, 8)}`);
+		const projectB = await seedProject(siteB.id, "SITEB");
+		await seedMember(siteB.id, f.member.id, "member");
+		await seedGroupGrant(siteB.id, f.member.id, projectB.id, "member");
+		const deviceA = await seedPushSubscription(f.workspace.id, f.member.id);
+		const issueA = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
+			title: "Site A issue",
+		});
+		const issueB = await seedIssue(siteB.id, projectB.id, f.member.id, {
+			title: "Site B issue",
+		});
+		const ctxA = pushCtx(f, f.owner.id, { role: "owner" });
+		const ctxB = pushCtx({ workspace: { id: siteB.id } }, f.owner.id, { role: "owner" });
+		const fetchMock = stubPushFetch(201);
+
+		await notifyIssueAssignment(ctxA, {
+			projectId: f.project.id,
+			issueId: issueA.id,
+			assigneeIds: [f.member.id],
+		});
+		expect(endpointsCalled(fetchMock)).toEqual([deviceA.endpoint]);
+
+		// Same user is a member of site B, but their only device is registered on site A.
+		fetchMock.mockClear();
+		await notifyIssueAssignment(ctxB, {
+			projectId: projectB.id,
+			issueId: issueB.id,
+			assigneeIds: [f.member.id],
+		});
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		// A second registration on site B gets its own endpoint; each site receives only
+		// its own events.
+		const deviceB = await seedPushSubscription(siteB.id, f.member.id);
+		await notifyIssueAssignment(ctxB, {
+			projectId: projectB.id,
+			issueId: crypto.randomUUID(),
+			assigneeIds: [f.member.id],
+		});
+		expect(endpointsCalled(fetchMock)).toEqual([deviceB.endpoint]);
+		fetchMock.mockClear();
+		await notifyIssueAssignment(ctxA, {
+			projectId: f.project.id,
+			issueId: crypto.randomUUID(),
+			assigneeIds: [f.member.id],
+		});
+		expect(endpointsCalled(fetchMock)).toEqual([deviceA.endpoint]);
+	});
+
 	it("caps recipients per event", async () => {
 		const f = await seedPushFixture();
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
@@ -269,7 +327,7 @@ describe("Assignment trigger", () => {
 		for (let i = 0; i < MAX_PUSH_RECIPIENTS_PER_EVENT + 2; i++) {
 			const recipient = await seedProjectMember(f.workspace.id, f.project.id);
 			recipients.push(recipient.id);
-			await seedPushSubscription(recipient.id);
+			await seedPushSubscription(f.workspace.id, recipient.id);
 		}
 		const fetchMock = stubPushFetch(201);
 
@@ -296,7 +354,7 @@ describe("Reply trigger", () => {
 		await seedComment(issue.id, commenter.id, "earlier comment");
 		const devices = await Promise.all(
 			[f.member.id, assignee.id, commenter.id, bystander.id].map((userId) =>
-				seedPushSubscription(userId)
+				seedPushSubscription(f.workspace.id, userId)
 			)
 		);
 		const fetchMock = stubPushFetch(201);
@@ -319,7 +377,7 @@ describe("Reply trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Own comment",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		await addComment(pushCtx(f, f.member.id, { role: "member" }), {
@@ -335,7 +393,7 @@ describe("Reply trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Agent comment",
 		});
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		await addComment(pushCtx(f, f.owner.id, { role: "owner", authKind: "agent" }), {
@@ -354,7 +412,7 @@ describe("Reply trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Muted reply",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		await seedPushPreference(f.workspace.id, f.member.id, f.project.id, false);
@@ -382,7 +440,7 @@ describe("Reply trigger", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.member.id, {
 			title: "Update comment",
 		});
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		const fetchMock = stubPushFetch(201);
 
 		await updateIssue(pushCtx(f, f.owner.id, { role: "owner" }), issue.id, {
@@ -403,7 +461,7 @@ describe("Presence suppression", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Reading",
 		});
-		await seedPushSubscription(f.member.id);
+		await seedPushSubscription(f.workspace.id, f.member.id);
 		const hub = hubWithPresence(true);
 		const fetchMock = stubPushFetch(201);
 
@@ -427,7 +485,7 @@ describe("Presence suppression", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Hub down",
 		});
-		const device = await seedPushSubscription(f.member.id);
+		const device = await seedPushSubscription(f.workspace.id, f.member.id);
 		const hub = hubWithPresence("error");
 		const fetchMock = stubPushFetch(201);
 
@@ -448,7 +506,7 @@ describe("Delivery outcomes", () => {
 			const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 				title: `Retire ${status}`,
 			});
-			const device = await seedPushSubscription(f.member.id);
+			const device = await seedPushSubscription(f.workspace.id, f.member.id);
 			stubPushFetch(status);
 			await notifyIssueAssignment(pushCtx(f, f.owner.id, { role: "owner" }), {
 				projectId: f.project.id,
@@ -464,7 +522,7 @@ describe("Delivery outcomes", () => {
 		const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 			title: "Failures",
 		});
-		const failing = await seedPushSubscription(f.member.id);
+		const failing = await seedPushSubscription(f.workspace.id, f.member.id);
 		stubPushFetch(500);
 		await notifyIssueAssignment(pushCtx(f, f.owner.id, { role: "owner" }), {
 			projectId: f.project.id,
@@ -478,7 +536,7 @@ describe("Delivery outcomes", () => {
 		expect(failedRow?.last_success_at).toBeNull();
 
 		// A recovering send clears the failure state and records the success.
-		const recovering = await seedPushSubscription(f.member.id, {
+		const recovering = await seedPushSubscription(f.workspace.id, f.member.id, {
 			failureCount: 1,
 		});
 		stubPushFetch(201);
@@ -494,7 +552,7 @@ describe("Delivery outcomes", () => {
 		expect(recoveredRow?.last_success_at).not.toBeNull();
 
 		// At the retry cap the row is kept but no send is attempted.
-		const capped = await seedPushSubscription(f.member.id, {
+		const capped = await seedPushSubscription(f.workspace.id, f.member.id, {
 			failureCount: 5,
 		});
 		const fetchMock = stubPushFetch(201);
@@ -508,7 +566,7 @@ describe("Delivery outcomes", () => {
 		expect(await subscriptionRow(capped.id)).not.toBeNull();
 
 		// An expired browser subscription is retired without a send.
-		const expired = await seedPushSubscription(f.member.id, {
+		const expired = await seedPushSubscription(f.workspace.id, f.member.id, {
 			expirationTime: Date.now() - 1000,
 		});
 		const expiredFetch = stubPushFetch(201);

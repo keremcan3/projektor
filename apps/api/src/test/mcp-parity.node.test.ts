@@ -110,6 +110,8 @@ const REST_ONLY: Record<string, string> = {
 		"personal browser notification preferences for the signed-in person, not an agent tool",
 	"push.ts:setPushPreference":
 		"personal browser notification preference toggle for the signed-in person, not an agent tool",
+	"push.ts:revokePushSubscriptions":
+		"browser-only deployment-admin offboarding action; an agent cannot revoke a person's push devices",
 	"wiki-export.ts:exportWiki": "file download response, not a JSON operation",
 	"workspaces.ts:uploadWorkspaceLogo": "second half of the multipart logo-upload handshake",
 	"workspaces.ts:deleteWorkspaceLogo": "browser settings-UI action",

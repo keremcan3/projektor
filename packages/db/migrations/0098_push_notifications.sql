@@ -1,9 +1,11 @@
 -- RFC #613: opt-in browser Web Push. Two small tables only: device subscriptions
--- (one row per browser push endpoint, bound to the signed-in user across workspaces) and
--- per-project notification preferences (a user's switch per workspace project). No issue
--- content, event log or notification history is stored; successful sends do not write to D1.
+-- (one row per browser push endpoint, bound to the signed-in user and the workspace/site
+-- it was registered on) and per-project notification preferences (a user's switch per
+-- workspace project). No issue content, event log or notification history is stored;
+-- successful sends do not write to D1.
 CREATE TABLE push_subscriptions (
 	id TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE cascade,
 	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE cascade,
 	endpoint TEXT NOT NULL UNIQUE,
 	p256dh TEXT NOT NULL,
@@ -18,6 +20,7 @@ CREATE TABLE push_subscriptions (
 );
 
 CREATE INDEX push_subscriptions_user_idx ON push_subscriptions(user_id);
+CREATE INDEX push_subscriptions_ws_user_idx ON push_subscriptions(workspace_id, user_id);
 
 CREATE TABLE push_project_preferences (
 	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE cascade,

@@ -61,6 +61,8 @@ const HAND_WRITTEN: Record<string, string> = {
 		"push: browser-only device ownership check, REST_ONLY human session action",
 	"PUT /api/push/preferences/:projectId":
 		"push: browser-only project notification toggle, REST_ONLY human session action",
+	"POST /api/admin/push/revoke":
+		"push: deployment-admin offboarding action; deletes browser push devices, never an MCP tool",
 	"GET /api/issues/:id/leases": "issue leases: per-issue alias of list_issue_leases",
 	"GET /api/projects/:id/feedback/summary": "browser: human triage dashboard (PROJ-634)",
 	"POST /api/projects/:id/feedback/bulk-mark-reviewed": "browser: human triage (PROJ-634)",

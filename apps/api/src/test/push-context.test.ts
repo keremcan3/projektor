@@ -123,7 +123,7 @@ describe("VAPID settings stay off ServiceCtx (PROJ-928)", () => {
 		const restoreEnv = installWebPushEnv();
 		try {
 			const f = await seedPushFixture();
-			const device = await seedPushSubscription(f.member.id);
+			const device = await seedPushSubscription(f.workspace.id, f.member.id);
 			const token = await seedToken(f.workspace.id, f.owner.id);
 			const fetchMock = stubPushFetch(201);
 
@@ -157,7 +157,7 @@ describe("VAPID settings stay off ServiceCtx (PROJ-928)", () => {
 			const issue = await seedIssue(f.workspace.id, f.project.id, f.owner.id, {
 				title: "REST assigned issue",
 			});
-			const device = await seedPushSubscription(f.member.id);
+			const device = await seedPushSubscription(f.workspace.id, f.member.id);
 			const token = await seedToken(f.workspace.id, f.owner.id);
 			const fetchMock = stubPushFetch(201);
 
