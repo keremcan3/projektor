@@ -1,7 +1,6 @@
 import type { RefObject } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { formatIssueRef } from "../lib/issue-ref";
-import { useIssueViewQuery } from "../lib/issue-view-query";
 import { matchesIssueUpdate, suppressLiveEcho } from "../lib/live";
 import { currentProject, URL_CANONICALISED } from "../lib/project-context";
 import { foldTagName, type ProjectTag, useProjectTags } from "../lib/project-tags";
@@ -315,6 +314,22 @@ interface UseIssueCoreOptions {
 	seedIssue: IssueData | null;
 }
 
+interface IssueReadState {
+	inFlight: boolean;
+	queued: boolean;
+	queuedSilent: boolean;
+	/** Bumped on deletion: older reads must not write the issue or clear the deleted state. */
+	epoch: number;
+	waiters: Array<(data: IssueData | null) => void>;
+}
+
+interface CommentReadState {
+	inFlight: boolean;
+	queued: boolean;
+	epoch: number;
+	waiters: Array<() => void>;
+}
+
 function useIssueCore({
 	issueId,
 	readKey,
@@ -333,6 +348,23 @@ function useIssueCore({
 	const [members, setMembers] = useState<Member[]>([]);
 	const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 	const [isPublicViewer, setIsPublicViewer] = useState(false);
+	// The live socket and presence reporting wait for /auth/me: a shared public viewer
+	// must never even attempt the WebSocket handshake, and a prefetched/pretty-URL seed
+	// can render the issue before the identity answer arrives.
+	const [identityReady, setIdentityReady] = useState(false);
+	const issueReadRef = useRef<IssueReadState>({
+		inFlight: false,
+		queued: false,
+		queuedSilent: false,
+		epoch: 0,
+		waiters: [],
+	});
+	const commentReadRef = useRef<CommentReadState>({
+		inFlight: false,
+		queued: false,
+		epoch: 0,
+		waiters: [],
+	});
 
 	// The seed resolves asynchronously, so it can't just be the useState initial value.
 	// Only ever fills the gap before the first real fetch lands — never clobbers fresher
@@ -341,48 +373,135 @@ function useIssueCore({
 		if (seedIssue) setIssue((prev) => prev ?? seedIssue);
 	}, [seedIssue]);
 
+	/**
+	 * Deletion ends the write authority of reads that started earlier (a slow response
+	 * must not bring the issue back or clear the deleted state) and drops any queued
+	 * trailing read. Comments are hidden by the deleted state, so their reads are
+	 * invalidated too.
+	 */
+	const markIssueDeleted = useCallback(() => {
+		const read = issueReadRef.current;
+		read.epoch += 1;
+		read.queued = false;
+		read.queuedSilent = false;
+		const commentRead = commentReadRef.current;
+		commentRead.epoch += 1;
+		commentRead.queued = false;
+		setIssueDeleted(true);
+	}, []);
+
 	// Like fetchIssue, but hands the authoritative payload back so the live-view path
-	// can compare what changed while someone may be editing.
+	// can compare what changed while someone may be editing. Reads are serialized: a
+	// request arriving while one is in flight is coalesced into exactly one follow-up
+	// read after it completes. Letting both run concurrently would make api-client dedupe
+	// them onto the same pending GET and the newer change would never be read.
 	const fetchIssueData = useCallback(
-		async (options: { silent?: boolean } = {}): Promise<IssueData | null> => {
-			try {
-				// loadIssue, not apiFetch: on the ?id=<uuid> form the inline script prefetched
-				// under that same key, and this is the call that would otherwise duplicate it.
-				// Claiming is single-use, so the refresh-after-mutation callers still go to the
-				// network — which is the whole point of them.
-				const data = await loadIssue(issueId, workspaceSlug);
-				setIssue(data);
-				// A successful read clears any error left by an earlier failed read.
-				setError(null);
-				setIssueDeleted(false);
-				return data;
-			} catch (e) {
-				if (options.silent) {
-					// A background (live/reconnect) read must not replace the rendered issue —
-					// and its drafts — with a full-page error. A 404 is the one exception:
-					// the issue is gone, so show the explicit deleted/not-found state.
-					if (e instanceof ApiError && e.status === 404) setIssueDeleted(true);
-					return null;
+		(options: { silent?: boolean } = {}): Promise<IssueData | null> => {
+			const silent = options.silent === true;
+			const read = issueReadRef.current;
+			return new Promise<IssueData | null>((resolve) => {
+				read.waiters.push(resolve);
+				if (read.inFlight) {
+					if (!read.queued) {
+						read.queued = true;
+						read.queuedSilent = silent;
+					} else if (!silent) {
+						read.queuedSilent = false;
+					}
+					return;
 				}
-				setError(String(e));
-				return null;
-			}
+				read.inFlight = true;
+				read.queued = false;
+				read.queuedSilent = false;
+				void (async () => {
+					let pendingSilent = silent;
+					while (true) {
+						const epoch = read.epoch;
+						let data: IssueData | null = null;
+						try {
+							// loadIssue, not apiFetch: on the ?id=<uuid> form the inline script
+							// prefetched under that same key, and this is the call that would
+							// otherwise duplicate it. Claiming is single-use, so the
+							// refresh-after-mutation callers still go to the network.
+							const fetched = await loadIssue(issueId, workspaceSlug);
+							if (epoch === read.epoch) {
+								setIssue(fetched);
+								// A successful read clears any error left by an earlier failed read.
+								setError(null);
+								setIssueDeleted(false);
+								data = fetched;
+							}
+						} catch (e) {
+							if (epoch === read.epoch) {
+								if (pendingSilent) {
+									// A background (live/reconnect) read must not replace the
+									// rendered issue — and its drafts — with a full-page error. A
+									// 404 is the one exception: show the explicit deleted state.
+									if (e instanceof ApiError && e.status === 404) markIssueDeleted();
+								} else {
+									setError(String(e));
+								}
+							}
+						}
+						if (read.queued && epoch === read.epoch) {
+							pendingSilent = read.queuedSilent;
+							read.queued = false;
+							read.queuedSilent = false;
+							continue;
+						}
+						const waiters = read.waiters;
+						read.waiters = [];
+						read.inFlight = false;
+						read.queued = false;
+						read.queuedSilent = false;
+						for (const finish of waiters) finish(data);
+						return;
+					}
+				})();
+			});
 		},
-		[issueId, workspaceSlug]
+		[issueId, workspaceSlug, markIssueDeleted]
 	);
 
 	const fetchIssue = useCallback(async () => {
 		await fetchIssueData();
 	}, [fetchIssueData]);
 
-	const fetchComments = useCallback(async () => {
-		if (!readKey) return;
-		try {
-			const data = await apiFetch<Comment[]>(`/api/issues/${readKey}/comments`, { workspaceSlug });
-			setComments(Array.isArray(data) ? data : []);
-		} catch {
-			// non-fatal
-		}
+	const fetchComments = useCallback((): Promise<void> => {
+		if (!readKey) return Promise.resolve();
+		const read = commentReadRef.current;
+		return new Promise<void>((resolve) => {
+			read.waiters.push(resolve);
+			if (read.inFlight) {
+				read.queued = true;
+				return;
+			}
+			read.inFlight = true;
+			read.queued = false;
+			void (async () => {
+				while (true) {
+					const epoch = read.epoch;
+					try {
+						const data = await apiFetch<Comment[]>(`/api/issues/${readKey}/comments`, {
+							workspaceSlug,
+						});
+						if (epoch === read.epoch) setComments(Array.isArray(data) ? data : []);
+					} catch {
+						// non-fatal
+					}
+					if (read.queued && epoch === read.epoch) {
+						read.queued = false;
+						continue;
+					}
+					const waiters = read.waiters;
+					read.waiters = [];
+					read.inFlight = false;
+					read.queued = false;
+					for (const finish of waiters) finish();
+					return;
+				}
+			})();
+		});
 	}, [readKey, workspaceSlug]);
 
 	// PROJ-438: comments and links accept the same ref the URL carries, so they go out
@@ -397,6 +516,9 @@ function useIssueCore({
 	// Nothing here depends on which issue this is — no reason to sequence it behind
 	// the resolve.
 	useEffect(() => {
+		// A workspace change starts a fresh identity read; keep live/presence closed
+		// again until the new /auth/me answer lands.
+		setIdentityReady(false);
 		(async () => {
 			try {
 				const data = await apiFetch<TaskStatus[]>("/api/task-statuses", { workspaceSlug });
@@ -420,8 +542,10 @@ function useIssueCore({
 				});
 				setCurrentUserId(data.user.id);
 				setIsPublicViewer(data.user.email === PUBLIC_VIEWER_EMAIL);
+				setIdentityReady(true);
 			} catch {
-				// non-fatal — edit/delete buttons simply won't show
+				// non-fatal — edit/delete buttons simply won't show. Identity stays unknown,
+				// so the live socket/presence stay closed (fail closed, never a viewer socket).
 			}
 		})();
 		(async () => {
@@ -479,10 +603,11 @@ function useIssueCore({
 		loading,
 		error,
 		issueDeleted,
-		setIssueDeleted,
+		markIssueDeleted,
 		members,
 		currentUserId,
 		isPublicViewer,
+		identityReady,
 		fetchIssue,
 		fetchIssueData,
 		fetchComments,
@@ -1139,10 +1264,11 @@ export default function IssueDetail({
 		loading,
 		error,
 		issueDeleted,
-		setIssueDeleted,
+		markIssueDeleted,
 		members,
 		currentUserId,
 		isPublicViewer,
+		identityReady,
 		fetchIssue,
 		fetchIssueData,
 		fetchComments,
@@ -1238,7 +1364,7 @@ export default function IssueDetail({
 
 	useLive({
 		workspaceSlug,
-		enabled: Boolean(issueId && issue) && !isPublicViewer && !issueDeleted,
+		enabled: Boolean(issueId && issue) && identityReady && !isPublicViewer && !issueDeleted,
 		projects: issue?.project_id ? [issue.project_id] : undefined,
 		eventTypes: ["issue.*", "comment.*"],
 		onEvent: (event) => {
@@ -1276,7 +1402,8 @@ export default function IssueDetail({
 			}
 			if (event.type === "issue.deleted") {
 				pendingLive.current.issue = false;
-				setIssueDeleted(true);
+				pendingLive.current.comments = false;
+				markIssueDeleted();
 			}
 		},
 		onResync: () => {
@@ -1286,11 +1413,8 @@ export default function IssueDetail({
 		},
 	});
 	// Only an open, focused, visible issue page counts as reading the issue for the
-	// push duplicate-suppression hint.
-	useLiveFocus(issue && !isPublicViewer && !issueDeleted ? issueId || null : null);
-	// Service-worker fallback for the same suppression hint when the realtime hub is not
-	// configured: answer its viewing-issue query with this page's loaded issue id.
-	useIssueViewQuery(issueDeleted ? null : issueId || null);
+	// server-side push duplicate-suppression hint while the realtime hub is available.
+	useLiveFocus(issue && identityReady && !isPublicViewer && !issueDeleted ? issueId || null : null);
 
 	// Error first: a failed resolve leaves issueId empty, so this has to be checked
 	// before the branches below or it would show as a permanent "Loading…".

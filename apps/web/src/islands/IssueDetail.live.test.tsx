@@ -126,6 +126,13 @@ interface Fixture {
 	commentFetches: number;
 	failIssueFetch: boolean;
 	failIssueStatus: number;
+	deferIssueReads: boolean;
+	pendingIssueReads: Array<(response: unknown) => void>;
+	deferCommentReads: boolean;
+	pendingCommentReads: Array<(response: unknown) => void>;
+	authEmail: string;
+	deferAuth: boolean;
+	pendingAuth: Array<(response: unknown) => void>;
 	fetchMock: ReturnType<typeof vi.fn>;
 }
 
@@ -137,6 +144,13 @@ function setupFetch(comments: Array<typeof OWN_COMMENT> = [OWN_COMMENT]): Fixtur
 		commentFetches: 0,
 		failIssueFetch: false,
 		failIssueStatus: 503,
+		deferIssueReads: false,
+		pendingIssueReads: [],
+		deferCommentReads: false,
+		pendingCommentReads: [],
+		authEmail: "me@example.com",
+		deferAuth: false,
+		pendingAuth: [],
 		fetchMock: vi.fn(),
 	};
 	fixture.fetchMock.mockImplementation((url: string, init?: RequestInit) => {
@@ -145,6 +159,9 @@ function setupFetch(comments: Array<typeof OWN_COMMENT> = [OWN_COMMENT]): Fixtur
 			Promise.resolve({ ok: true, status: 200, json: async () => body });
 		if (u.includes("/comments")) {
 			fixture.commentFetches++;
+			if (fixture.deferCommentReads) {
+				return new Promise((resolve) => fixture.pendingCommentReads.push(resolve));
+			}
 			return ok(fixture.comments);
 		}
 		if (u.includes("/links")) return ok([]);
@@ -157,7 +174,10 @@ function setupFetch(comments: Array<typeof OWN_COMMENT> = [OWN_COMMENT]): Fixtur
 		}
 		if (u.includes("task-types")) return ok([]);
 		if (u.includes("/auth/me")) {
-			return ok({ user: { id: "user-1", email: "me@example.com", name: "Me" } });
+			if (fixture.deferAuth) {
+				return new Promise((resolve) => fixture.pendingAuth.push(resolve));
+			}
+			return ok({ user: { id: "user-1", email: fixture.authEmail, name: "Me" } });
 		}
 		if (u.includes("/api/workspaces/")) return ok({ members: [] });
 		if (u.includes("/api/sprints")) return ok({ items: [] });
@@ -172,7 +192,14 @@ function setupFetch(comments: Array<typeof OWN_COMMENT> = [OWN_COMMENT]): Fixtur
 						json: async () => ({ error: "unavailable" }),
 					});
 				}
+				if (fixture.deferIssueReads) {
+					return new Promise((resolve) => fixture.pendingIssueReads.push(resolve));
+				}
 			}
+			return ok(fixture.issue);
+		}
+		if (u.includes("/api/issues/PROJ-7")) {
+			if (!init?.method || init.method === "GET") fixture.issueFetches++;
 			return ok(fixture.issue);
 		}
 		if (u.includes("/api/issues?")) return ok({ items: [] });
@@ -180,6 +207,22 @@ function setupFetch(comments: Array<typeof OWN_COMMENT> = [OWN_COMMENT]): Fixtur
 	});
 	vi.stubGlobal("fetch", fixture.fetchMock);
 	return fixture;
+}
+
+function issueOk(issue: IssueFixture) {
+	return { ok: true, status: 200, json: async () => issue };
+}
+
+function commentsOk(comments: Array<typeof OWN_COMMENT>) {
+	return { ok: true, status: 200, json: async () => comments };
+}
+
+function authOk(email: string, id = "user-1") {
+	return {
+		ok: true,
+		status: 200,
+		json: async () => ({ user: { id, email, name: "Me" } }),
+	};
 }
 
 async function settle(ms = 140) {
@@ -623,6 +666,268 @@ describe("IssueDetail live view", () => {
 			});
 		});
 		await waitFor(() => expect(fixture.issueFetches).toBe(before + 1));
+	});
+
+	it("queues a follow-up read when a change hint arrives during an in-flight issue read", async () => {
+		const fixture = setupFetch();
+		await renderDetail(fixture);
+		const ws = await connectLive();
+		await settle();
+		fixture.deferIssueReads = true;
+		fixture.pendingIssueReads = [];
+		const before = fixture.issueFetches;
+
+		// First title change starts and holds the first live read.
+		await act(async () => {
+			ws.receive({
+				type: "issue.updated",
+				projectId: "proj-1",
+				data: { id: "issue-1", updates: { title: "First change" } },
+			});
+		});
+		await settle(140);
+		expect(fixture.issueFetches).toBe(before + 1);
+		expect(fixture.pendingIssueReads).toHaveLength(1);
+
+		// A second change arrives past the burst window while the first GET is held.
+		await act(async () => {
+			ws.receive({
+				type: "issue.updated",
+				projectId: "proj-1",
+				data: { id: "issue-1", updates: { title: "Second change" } },
+			});
+		});
+		await settle(140);
+		// No concurrent GET: api-client would otherwise dedupe it onto the stale read.
+		expect(fixture.issueFetches).toBe(before + 1);
+		expect(fixture.pendingIssueReads).toHaveLength(1);
+
+		// Releasing the first response starts exactly one follow-up read.
+		const firstRead = fixture.pendingIssueReads.shift();
+		expect(firstRead).toBeDefined();
+		await act(async () => {
+			firstRead?.(issueOk({ ...fixture.issue, title: "First change" }));
+		});
+		await waitFor(() => expect(fixture.pendingIssueReads).toHaveLength(1));
+		expect(fixture.issueFetches).toBe(before + 2);
+
+		const secondRead = fixture.pendingIssueReads.shift();
+		expect(secondRead).toBeDefined();
+		await act(async () => {
+			secondRead?.(issueOk({ ...fixture.issue, title: "Second change" }));
+		});
+		await screen.findByRole("heading", { name: "Second change" });
+		await settle();
+		expect(fixture.issueFetches).toBe(before + 2);
+	});
+
+	it("invalidates an in-flight issue read when issue.deleted arrives", async () => {
+		const fixture = setupFetch();
+		await renderDetail(fixture);
+		const ws = await connectLive();
+		await settle();
+		fixture.deferIssueReads = true;
+		fixture.pendingIssueReads = [];
+		const before = fixture.issueFetches;
+
+		await act(async () => {
+			ws.receive({
+				type: "issue.updated",
+				projectId: "proj-1",
+				data: { id: "issue-1", updates: { title: "Before delete" } },
+			});
+		});
+		await settle(140);
+		expect(fixture.pendingIssueReads).toHaveLength(1);
+		const staleRead = fixture.pendingIssueReads.shift();
+
+		await act(async () => {
+			ws.receive({
+				type: "issue.deleted",
+				projectId: "proj-1",
+				data: { id: "issue-1" },
+			});
+		});
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toMatch(/deleted or is no longer available/i);
+
+		// The late successful response must not restore the issue or clear the deleted state.
+		await act(async () => {
+			staleRead?.(issueOk({ ...fixture.issue, title: "Stale restored" }));
+		});
+		await settle();
+		expect(screen.getByRole("alert").textContent).toMatch(/deleted or is no longer available/i);
+		expect(screen.queryByRole("heading", { name: "Stale restored" })).toBeNull();
+		expect(fixture.issueFetches).toBe(before + 1);
+	});
+
+	it("serializes comment reads during a burst and preserves drafts", async () => {
+		const fixture = setupFetch();
+		const commentKey = draftKey("ws", "issue-1", "comment");
+		const bodyKey = draftKey("ws", "issue-1", "body");
+		saveDraft(commentKey, "Composer draft");
+		saveDraft(bodyKey, "Body draft");
+		await renderDetail(fixture);
+		await screen.findByText("My own earlier comment");
+		await screen.findByText(/You have an unsaved description edit/);
+		const ws = await connectLive();
+		await settle();
+		fixture.deferCommentReads = true;
+		fixture.pendingCommentReads = [];
+		const before = fixture.commentFetches;
+
+		// First comment hint starts and holds read #1.
+		await act(async () => {
+			ws.receive({
+				type: "comment.created",
+				projectId: "proj-1",
+				data: { id: "c-1", issueId: "issue-1", authorId: "user-2" },
+			});
+		});
+		await settle(140);
+		expect(fixture.commentFetches).toBe(before + 1);
+		expect(fixture.pendingCommentReads).toHaveLength(1);
+
+		// A second hint arrives while read #1 is held: it must queue, not go out concurrently.
+		await act(async () => {
+			ws.receive({
+				type: "comment.created",
+				projectId: "proj-1",
+				data: { id: "c-2", issueId: "issue-1", authorId: "user-3" },
+			});
+		});
+		await settle(140);
+		expect(fixture.commentFetches).toBe(before + 1);
+		expect(fixture.pendingCommentReads).toHaveLength(1);
+
+		const c1 = {
+			...OWN_COMMENT,
+			id: "c-1",
+			body: "First live comment",
+			author_id: "user-2",
+			author_name: "Other",
+			author_email: "other@example.com",
+			created_at: 2000,
+		};
+		const c2 = {
+			...OWN_COMMENT,
+			id: "c-2",
+			body: "Second live comment",
+			author_id: "user-3",
+			author_name: "Third",
+			author_email: "third@example.com",
+			created_at: 3000,
+		};
+		await act(async () => {
+			fixture.pendingCommentReads.shift()?.(commentsOk([...fixture.comments, c1]));
+		});
+		await waitFor(() => expect(fixture.pendingCommentReads).toHaveLength(1));
+		expect(fixture.commentFetches).toBe(before + 2);
+		await act(async () => {
+			fixture.pendingCommentReads.shift()?.(commentsOk([...fixture.comments, c1, c2]));
+		});
+
+		await screen.findByText("Second live comment");
+		expect(screen.getByText("First live comment")).toBeTruthy();
+		expect(loadDraft(commentKey)).toBe("Composer draft");
+		expect(loadDraft(bodyKey)).toBe("Body draft");
+		expect(screen.getByText(/You have an unsaved description edit/)).toBeTruthy();
+		expect(fixture.commentFetches).toBe(before + 2);
+	});
+
+	it("queues a reconnect resync read behind an in-flight read and keeps drafts", async () => {
+		vi.spyOn(Math, "random").mockReturnValue(0);
+		const fixture = setupFetch();
+		const bodyKey = draftKey("ws", "issue-1", "body");
+		saveDraft(bodyKey, "Draft survives reconnect");
+		await renderDetail(fixture);
+		await screen.findByText(/You have an unsaved description edit/);
+		const ws = await connectLive();
+		await settle();
+		fixture.deferIssueReads = true;
+		fixture.pendingIssueReads = [];
+		const before = fixture.issueFetches;
+
+		// A change hint starts and holds a read.
+		await act(async () => {
+			ws.receive({
+				type: "issue.updated",
+				projectId: "proj-1",
+				data: { id: "issue-1", updates: { title: "After hint" } },
+			});
+		});
+		await settle(140);
+		expect(fixture.pendingIssueReads).toHaveLength(1);
+		const heldRead = fixture.pendingIssueReads.shift();
+
+		// Reconnect: the subscribe acknowledgement resync queues behind the held read.
+		await act(async () => {
+			ws.serverClose(1006);
+		});
+		await waitFor(() => expect(MockWebSocket.instances.length).toBe(2), { timeout: 2_500 });
+		const second = MockWebSocket.instances[1];
+		await act(async () => {
+			second.open();
+			second.receive({ type: "subscribed", filters: {}, timestamp: 2 });
+		});
+		await settle(140);
+		expect(fixture.pendingIssueReads).toHaveLength(0);
+		expect(fixture.issueFetches).toBe(before + 1);
+
+		// Releasing the held read starts exactly one follow-up read for the resync.
+		await act(async () => {
+			heldRead?.(issueOk({ ...fixture.issue, title: "After hint" }));
+		});
+		await waitFor(() => expect(fixture.pendingIssueReads).toHaveLength(1));
+		const resyncRead = fixture.pendingIssueReads.shift();
+		await act(async () => {
+			resyncRead?.(
+				issueOk({ ...fixture.issue, title: "After resync", body: "Body changed elsewhere" })
+			);
+		});
+		await screen.findByRole("heading", { name: "After resync" });
+		await screen.findByText(/This issue was updated while you were editing/);
+		expect(loadDraft(bodyKey)).toBe("Draft survives reconnect");
+		expect(screen.getByText(/You have an unsaved description edit/)).toBeTruthy();
+		expect(fixture.issueFetches).toBe(before + 2);
+	});
+
+	it("opens no realtime socket for the public viewer even when a seeded issue renders before /auth/me resolves", async () => {
+		const fixture = setupFetch();
+		fixture.deferAuth = true;
+		history.replaceState(null, "", "/projects/PROJ/issues/7/plain-task");
+		render(<IssueDetail workspaceSlug="ws" />);
+		await screen.findByText("Plain Task");
+		await waitFor(() => expect(fixture.pendingAuth).toHaveLength(1));
+		await settle();
+		// Identity is still unknown: no socket may be opened for a seeded/prefetched issue.
+		expect(MockWebSocket.instances).toHaveLength(0);
+
+		await act(async () => {
+			fixture.pendingAuth.shift()?.(authOk("public-viewer@projektor.local", "public-viewer"));
+		});
+		await settle();
+		// Identity resolved as the shared public viewer: still no socket, ever.
+		expect(MockWebSocket.instances).toHaveLength(0);
+		expect(screen.getByText("Plain Task")).toBeTruthy();
+	});
+
+	it("opens the realtime socket and focus presence only after a normal user's identity resolves", async () => {
+		const fixture = setupFetch();
+		fixture.deferAuth = true;
+		history.replaceState(null, "", "/projects/PROJ/issues/7/plain-task");
+		render(<IssueDetail workspaceSlug="ws" />);
+		await screen.findByText("Plain Task");
+		await waitFor(() => expect(fixture.pendingAuth).toHaveLength(1));
+		await settle();
+		expect(MockWebSocket.instances).toHaveLength(0);
+
+		await act(async () => {
+			fixture.pendingAuth.shift()?.(authOk("me@example.com"));
+		});
+		const ws = await connectLive();
+		expect(ws.url).toBe(`ws://${location.host}/api/realtime?workspace=ws`);
+		expect(ws.sentJson()).toContainEqual({ action: "focus", issueId: "issue-1" });
 	});
 
 	it("opens no socket and changes nothing when realtime is disabled", async () => {
