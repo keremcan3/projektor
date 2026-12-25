@@ -200,13 +200,24 @@ export class WorkspaceHub {
 		}
 
 		const existing = this.ctx.getWebSockets();
-		let userSockets = 0;
-		for (const socket of existing) {
-			const attachment = socket.deserializeAttachment() as SocketAttachment | null;
-			if (attachment?.userId === identity.userId) userSockets++;
-		}
-		if (userSockets >= MAX_SOCKETS_PER_USER || existing.length >= MAX_SOCKETS_PER_WORKSPACE) {
-			return new Response("Too many realtime connections", { status: 429 });
+		if (source !== "mcp") {
+			// Browser realtime sockets have their own limits. MCP subscription bridges
+			// are counted separately and are bounded per credential above, so they must
+			// not count against the browser caps (or be starved by them).
+			let userSockets = 0;
+			let workspaceSockets = 0;
+			for (const socket of existing) {
+				const attachment = socket.deserializeAttachment() as SocketAttachment | null;
+				if (attachment?.client === "mcp") continue;
+				workspaceSockets++;
+				if (attachment?.userId === identity.userId) userSockets++;
+			}
+			if (
+				userSockets >= MAX_SOCKETS_PER_USER ||
+				workspaceSockets >= MAX_SOCKETS_PER_WORKSPACE
+			) {
+				return new Response("Too many realtime connections", { status: 429 });
+			}
 		}
 
 		const pair = new WebSocketPair();
