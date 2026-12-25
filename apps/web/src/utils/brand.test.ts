@@ -247,7 +247,9 @@ describe("getFeatureConfig", () => {
 		await freshApplyBrand(fetchImpl);
 
 		expect(fetchImpl).toHaveBeenCalledTimes(1);
-		expect(document.title).toBe("Issues — Acme");
+		// The page title is owned by i18n/page-title and refreshed through
+		// BRAND_APPLIED_EVENT once metadata has been initialized.
+		expect(document.title).toBe("Issues — Projektor");
 	});
 
 	it("fails closed for malformed feature values and a missing public key", async () => {
