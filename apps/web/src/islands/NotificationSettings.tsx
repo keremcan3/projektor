@@ -451,25 +451,17 @@ export default function NotificationSettings({
 
 			{featureUnavailable && (
 				<Card>
-					<h2 class="section-title m-0">
-						{t("common.notificationsAreNotEnabledOnThisServer")}
-					</h2>
-					<p class="m-0 text-sm text-text-muted">
-						{t("common.anAdministratorCanTurnThem")}
-					</p>
+					<h2 class="section-title m-0">{t("common.notificationsAreNotEnabledOnThisServer")}</h2>
+					<p class="m-0 text-sm text-text-muted">{t("common.anAdministratorCanTurnThem")}</p>
 				</Card>
 			)}
 
 			{supported && !featureUnavailable && (
 				<Card>
 					<h2 class="section-title m-0">{t("common.thisDevice")}</h2>
-					<p class="m-0 text-sm text-text-muted">
-						{t("common.notificationsArePerWorkspaceSite")}
-					</p>
+					<p class="m-0 text-sm text-text-muted">{t("common.notificationsArePerWorkspaceSite")}</p>
 					{permissionDenied ? (
-						<p class="m-0 text-sm text-text-muted">
-							{t("common.notificationsAreBlockedInYour")}
-						</p>
+						<p class="m-0 text-sm text-text-muted">{t("common.notificationsAreBlockedInYour")}</p>
 					) : (
 						<>
 							<p class="m-0 text-sm text-text-base">
@@ -486,9 +478,7 @@ export default function NotificationSettings({
 									{t("common.recentNotificationsCouldNotBe")}
 								</p>
 							)}
-							<p class="m-0 text-sm text-text-muted">
-								{t("common.notificationsShowOnlyAFixed")}
-							</p>
+							<p class="m-0 text-sm text-text-muted">{t("common.notificationsShowOnlyAFixed")}</p>
 							<div class="flex flex-wrap items-center gap-2">
 								{subscribed && deliveryPaused && (
 									<Button
@@ -496,9 +486,7 @@ export default function NotificationSettings({
 										disabled={busy !== null}
 										onClick={() => void handleEnable()}
 									>
-										{busy === "enable"
-											? t("common.resuming")
-											: t("common.resumeNotifications")}
+										{busy === "enable" ? t("common.resuming") : t("common.resumeNotifications")}
 									</Button>
 								)}
 								{subscribed ? (
@@ -507,9 +495,7 @@ export default function NotificationSettings({
 										disabled={busy !== null}
 										onClick={() => void handleDisable()}
 									>
-										{busy === "disable"
-											? t("common.turningOff")
-											: t("common.turnOffNotifications")}
+										{busy === "disable" ? t("common.turningOff") : t("common.turnOffNotifications")}
 									</Button>
 								) : (
 									<Button
@@ -542,9 +528,7 @@ export default function NotificationSettings({
 					<h2 id="notification-projects-heading" class="section-title mt-0 mb-1">
 						{t("common.projects")}
 					</h2>
-					<p class="m-0 mb-3 text-sm text-text-muted">
-						{t("common.chooseWhichProjectsInThis")}
-					</p>
+					<p class="m-0 mb-3 text-sm text-text-muted">{t("common.chooseWhichProjectsInThis")}</p>
 					{projects.length === 0 ? (
 						<p class="m-0 text-sm text-text-muted">{t("common.youDoNotHaveAccess")}</p>
 					) : (

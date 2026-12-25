@@ -212,10 +212,7 @@ export class WorkspaceHub {
 				workspaceSockets++;
 				if (attachment?.userId === identity.userId) userSockets++;
 			}
-			if (
-				userSockets >= MAX_SOCKETS_PER_USER ||
-				workspaceSockets >= MAX_SOCKETS_PER_WORKSPACE
-			) {
+			if (userSockets >= MAX_SOCKETS_PER_USER || workspaceSockets >= MAX_SOCKETS_PER_WORKSPACE) {
 				return new Response("Too many realtime connections", { status: 429 });
 			}
 		}

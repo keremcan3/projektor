@@ -1459,9 +1459,7 @@ export default function IssueDetail({
 					role="status"
 					class="mb-4 px-[0.875rem] py-2 bg-warning-bg border border-warning-border rounded-md text-sm text-text-base flex items-center gap-2 flex-wrap"
 				>
-					<span class="flex-1 min-w-0">
-						{t("issueDetail.thisIssueWasUpdatedWhile")}
-					</span>
+					<span class="flex-1 min-w-0">{t("issueDetail.thisIssueWasUpdatedWhile")}</span>
 					<button
 						type="button"
 						onClick={() => setLiveConflict(false)}

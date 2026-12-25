@@ -307,8 +307,7 @@ export const settings = {
 	"settings.thisDeletesEveryBrowserPush": "This deletes every browser push subscription for",
 	"settings.acrossAllWorkspacesInThis":
 		"across all workspaces in this deployment. Use it for permanent removal through Cloudflare Access or your identity provider. The person can enable notifications again later. Workspace memberships, API tokens and OAuth grants are not changed.",
-	"settings.onlyDeploymentAdminsCanRevoke":
-		"Only deployment admins can revoke push notifications.",
+	"settings.onlyDeploymentAdminsCanRevoke": "Only deployment admins can revoke push notifications.",
 	"settings.yourSessionHasExpiredRefresh":
 		"Your session has expired. Refresh this page and sign in again.",
 	"settings.revokePushNotifications": "Revoke push notifications",

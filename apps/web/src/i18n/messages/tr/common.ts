@@ -151,8 +151,7 @@ export const common = {
 	"common.notificationsAreNotSupportedIn": "Bu tarayıcıda bildirimler desteklenmiyor",
 	"common.thisBrowserDoesNotExpose":
 		"Bu tarayıcı Web Push'u desteklemiyor, bu nedenle burada bildirimler etkinleştirilemez. Uygulamanın geri kalanı her zamanki gibi çalışmaya devam eder.",
-	"common.notificationsAreNotEnabledOnThisServer":
-		"Bu sunucuda bildirimler etkin değil",
+	"common.notificationsAreNotEnabledOnThisServer": "Bu sunucuda bildirimler etkin değil",
 	"common.anAdministratorCanTurnThem":
 		"Bir yönetici bu dağıtım için VAPID anahtarlarını yapılandırarak bunları açabilir. Kapalıyken başka hiçbir şey değişmez.",
 	"common.thisDevice": "Bu cihaz",
@@ -168,7 +167,7 @@ export const common = {
 	"common.recentNotificationsCouldNotBe":
 		"Son bildirimler iletilemedi. Bu cihazda teslimi yeniden etkinleştirmek için bildirimleri sürdürün.",
 	"common.notificationsShowOnlyAFixed":
-		"Bildirimler yalnızca sabit bir kategori mesajı gösterir (\"Yeni bir atama aldınız\" veya \"Yeni bir yanıt aldınız\"). İş başlığı, proje adı, yorum veya adres gösterilmez.",
+		'Bildirimler yalnızca sabit bir kategori mesajı gösterir ("Yeni bir atama aldınız" veya "Yeni bir yanıt aldınız"). İş başlığı, proje adı, yorum veya adres gösterilmez.',
 	"common.resuming": "Sürdürülüyor…",
 	"common.resumeNotifications": "Bildirimleri sürdür",
 	"common.turningOff": "Kapatılıyor…",
@@ -188,6 +187,5 @@ export const common = {
 		"Bu cihazın bildirim aboneliği doğrulanamadı: {error}",
 	"common.notificationPermissionNotGranted":
 		"Bildirim izni verilmedi. Hazır olduğunuzda bildirimleri etkinleştirin.",
-	"common.couldNotReadPushSubscriptionKeys":
-		"Tarayıcının push abonelik anahtarları okunamadı.",
+	"common.couldNotReadPushSubscriptionKeys": "Tarayıcının push abonelik anahtarları okunamadı.",
 } satisfies Record<CommonKey, string>;

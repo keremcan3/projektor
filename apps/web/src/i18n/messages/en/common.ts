@@ -146,8 +146,7 @@ export const common = {
 	"common.notificationsAreNotSupportedIn": "Notifications are not supported in this browser",
 	"common.thisBrowserDoesNotExpose":
 		"This browser does not expose Web Push, so notifications cannot be enabled here. The rest of the app keeps working as usual.",
-	"common.notificationsAreNotEnabledOnThisServer":
-		"Notifications are not enabled on this server",
+	"common.notificationsAreNotEnabledOnThisServer": "Notifications are not enabled on this server",
 	"common.anAdministratorCanTurnThem":
 		"An administrator can turn them on by configuring VAPID keys for this deployment. Nothing else changes while they are off.",
 	"common.thisDevice": "This device",
@@ -163,7 +162,7 @@ export const common = {
 	"common.recentNotificationsCouldNotBe":
 		"Recent notifications could not be delivered. Resume notifications to re-enable delivery on this device.",
 	"common.notificationsShowOnlyAFixed":
-		"Notifications show only a fixed category message (\"You have a new assignment\" or \"You have a new reply\"). No issue title, project name, comment or address is shown.",
+		'Notifications show only a fixed category message ("You have a new assignment" or "You have a new reply"). No issue title, project name, comment or address is shown.',
 	"common.resuming": "Resuming…",
 	"common.resumeNotifications": "Resume notifications",
 	"common.turningOff": "Turning off…",
@@ -183,8 +182,7 @@ export const common = {
 		"Could not verify this device's notification subscription: {error}",
 	"common.notificationPermissionNotGranted":
 		"Notification permission was not granted. Enable notifications when you are ready.",
-	"common.couldNotReadPushSubscriptionKeys":
-		"Could not read the browser's push subscription keys.",
+	"common.couldNotReadPushSubscriptionKeys": "Could not read the browser's push subscription keys.",
 } as const;
 
 export type CommonKey = keyof typeof common;

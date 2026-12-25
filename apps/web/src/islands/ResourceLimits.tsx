@@ -163,9 +163,7 @@ function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string
 			class="mt-6 border border-border rounded-lg bg-surface p-4"
 		>
 			<h2 class="section-title m-0 mb-1">{t("settings.revokePushNotifications")}</h2>
-			<p class="m-0 text-sm text-text-muted">
-				{t("settings.deletesEveryBrowserPushSubscription")}
-			</p>
+			<p class="m-0 text-sm text-text-muted">{t("settings.deletesEveryBrowserPushSubscription")}</p>
 			<form class="mt-4" noValidate onSubmit={handleSubmit}>
 				<Field
 					label={t("settings.accountEmail")}
