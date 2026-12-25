@@ -14,9 +14,11 @@ import {
 	detectPushSupport,
 	getExistingPushSubscription,
 	isPushSubscriptionExpired,
+	PUSH_CLEANUP_GUIDANCE,
 	PUSH_SUBSCRIPTIONS_CHECK_PATH,
 	PUSH_SUBSCRIPTIONS_REMOVE_PATH,
-	unsubscribeBrowserPush,
+	retryPendingPushCleanup,
+	unsubscribePushAndTrackCleanup,
 	withTimeout,
 } from "../utils/push";
 import { resolveWorkspaceSlug } from "../utils/workspace";
@@ -71,7 +73,7 @@ async function cleanupPushBeforeLogout(workspaceSlug: string | undefined): Promi
 			LOGOUT_CLEANUP_TIMEOUT_MS
 		);
 	} catch {}
-	await unsubscribeBrowserPush(subscription);
+	await unsubscribePushAndTrackCleanup(subscription);
 }
 
 /**
@@ -80,29 +82,36 @@ async function cleanupPushBeforeLogout(workspaceSlug: string | undefined): Promi
  * must never inherit the previous account's device association, and no identity is
  * remembered in localStorage. An unverifiable check also unsubscribes (fail closed).
  */
-async function reconcilePushForSignedInUser(workspaceSlug: string | undefined): Promise<void> {
-	if (detectPushSupport() !== "supported") return;
+type PushReconcileOutcome = "none" | "ok" | "failed";
+
+async function reconcilePushForSignedInUser(
+	workspaceSlug: string | undefined
+): Promise<PushReconcileOutcome> {
+	if (detectPushSupport() !== "supported") return "none";
 	const subscription = await getExistingPushSubscription();
-	if (!subscription) return;
+	if (!subscription) return "none";
+	let shouldUnsubscribe = false;
 	if (isPushSubscriptionExpired(subscription)) {
-		await unsubscribeBrowserPush(subscription);
-		return;
+		shouldUnsubscribe = true;
+	} else {
+		try {
+			const result = await apiFetch<{ owned?: unknown }>(PUSH_SUBSCRIPTIONS_CHECK_PATH, {
+				method: "POST",
+				workspaceSlug: resolveWorkspaceSlug(workspaceSlug),
+				body: { endpoint: subscription.endpoint },
+				on401: "throw",
+			});
+			if (result?.owned !== true) shouldUnsubscribe = true;
+		} catch {
+			// Fail closed on a shared browser: when the ownership check cannot prove this device
+			// belongs to the signed-in account (offline, session error, server failure), stop it
+			// from delivering here instead of leaving the previous account's association live.
+			// The push service reports the removed endpoint gone and the server retires its row.
+			shouldUnsubscribe = true;
+		}
 	}
-	try {
-		const result = await apiFetch<{ owned?: unknown }>(PUSH_SUBSCRIPTIONS_CHECK_PATH, {
-			method: "POST",
-			workspaceSlug: resolveWorkspaceSlug(workspaceSlug),
-			body: { endpoint: subscription.endpoint },
-			on401: "throw",
-		});
-		if (result?.owned !== true) await unsubscribeBrowserPush(subscription);
-	} catch {
-		// Fail closed on a shared browser: when the ownership check cannot prove this device
-		// belongs to the signed-in account (offline, session error, server failure), stop it
-		// from delivering here instead of leaving the previous account's association live.
-		// The push service reports the removed endpoint gone and the server retires its row.
-		await unsubscribeBrowserPush(subscription);
-	}
+	if (!shouldUnsubscribe) return "ok";
+	return (await unsubscribePushAndTrackCleanup(subscription)) ? "ok" : "failed";
 }
 
 function PreferencesSection() {
@@ -323,6 +332,7 @@ function AccountMenuPopover({
 	user,
 	redirectTarget,
 	workspaceSlug,
+	pushCleanupWarning,
 	onEditDisplayName,
 }: {
 	menuId: string;
@@ -331,6 +341,7 @@ function AccountMenuPopover({
 	user: { email: string; name: string };
 	redirectTarget: string;
 	workspaceSlug?: string;
+	pushCleanupWarning: boolean;
 	onEditDisplayName: () => void;
 }) {
 	async function handleLogout(event: MouseEvent) {
@@ -361,6 +372,11 @@ function AccountMenuPopover({
 				<div class="account-menu-identity-name">{user.name}</div>
 				<div class="account-menu-identity-email">{user.email}</div>
 			</div>
+			{pushCleanupWarning && (
+				<p role="status" class="m-0 px-3 py-2 text-xs text-danger-text">
+					{PUSH_CLEANUP_GUIDANCE}
+				</p>
+			)}
 			<div role="menu" aria-label="Account">
 				<button
 					type="button"
@@ -461,10 +477,36 @@ export function AccountMenu({ workspaceSlug }: Props) {
 	const { user, setUser, needsDisplayName, setNeedsDisplayName, failed } =
 		useAccountUser(workspaceSlug);
 	const userEmail = user?.email;
+	const [pushCleanupWarning, setPushCleanupWarning] = useState(false);
 
 	useEffect(() => {
-		if (!userEmail) return;
-		void reconcilePushForSignedInUser(workspaceSlug).catch(() => {});
+		let cancelled = false;
+		let running = false;
+
+		async function runPushCleanup() {
+			if (running) return;
+			running = true;
+			try {
+				const retry = await retryPendingPushCleanup().catch(() => "failed" as const);
+				const outcome = userEmail
+					? await reconcilePushForSignedInUser(workspaceSlug).catch(() => "failed" as const)
+					: "none";
+				if (cancelled) return;
+				setPushCleanupWarning(retry === "failed" || outcome === "failed");
+			} finally {
+				running = false;
+			}
+		}
+
+		void runPushCleanup();
+		const onOnline = () => {
+			void runPushCleanup();
+		};
+		window.addEventListener("online", onOnline);
+		return () => {
+			cancelled = true;
+			window.removeEventListener("online", onOnline);
+		};
 	}, [userEmail, workspaceSlug]);
 
 	const [open, setOpen] = useState(false);
@@ -552,6 +594,7 @@ export function AccountMenu({ workspaceSlug }: Props) {
 					user={user}
 					redirectTarget={redirectTarget}
 					workspaceSlug={workspaceSlug}
+					pushCleanupWarning={pushCleanupWarning}
 					onEditDisplayName={() => {
 						setOpen(false);
 						setEditingName(true);

@@ -1,19 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type BrowserPushSubscription,
+	clearPushCleanupPending,
 	detectPushSupport,
 	handleNotificationClickEvent,
 	handlePushEvent,
-	hasFocusedWindowForIssue,
 	installPushHandlers,
 	isAllowedPushPath,
 	isIosUserAgent,
+	isPushCleanupPending,
 	isPushSubscriptionExpired,
 	issueIdFromPushPath,
+	markPushCleanupPending,
+	PUSH_CLEANUP_GUIDANCE,
+	PUSH_CLEANUP_PENDING_KEY,
 	PUSH_NOTIFICATION_TAG_PREFIX,
 	PUSH_NOTIFICATION_TITLE,
-	PUSH_VIEWING_ISSUE_MESSAGE_TYPE,
-	PUSH_VIEWING_ISSUE_TIMEOUT_MS,
 	type PushEventLike,
 	type PushNotificationClickEventLike,
 	type PushPayload,
@@ -24,9 +26,12 @@ import {
 	pickNotificationWindowForIssue,
 	pushNotificationOptions,
 	pushSubscriptionBody,
-	queryFocusedIssueViewers,
+	pushSubscriptionKeyState,
 	readPushMessage,
+	retryPendingPushCleanup,
+	subscribeBrowserPush,
 	unsubscribeBrowserPush,
+	unsubscribePushAndTrackCleanup,
 	urlBase64ToUint8Array,
 	withTimeout,
 } from "./push";
@@ -94,49 +99,16 @@ function clickEvent(
 	};
 }
 
-// A tiny MessageChannel stand-in: the worker receives replies on port1 after the page
-// posts on the transferred port2. Replies arrive on a later macrotask like a real port.
-class FakeMessagePort {
-	onmessage: ((event: { data?: unknown }) => void) | null = null;
-	peer: FakeMessagePort | null = null;
-	closed = false;
-	start() {}
-	close() {
-		this.closed = true;
-	}
-	postMessage(data: unknown) {
-		if (this.closed || !this.peer) return;
-		const peer = this.peer;
-		setTimeout(() => peer.onmessage?.({ data }), 0);
-	}
-}
-
-class FakeMessageChannel {
-	port1 = new FakeMessagePort();
-	port2 = new FakeMessagePort();
-	constructor() {
-		this.port1.peer = this.port2;
-		this.port2.peer = this.port1;
-	}
-}
-
-beforeEach(() => {
-	vi.stubGlobal("MessageChannel", FakeMessageChannel);
-});
-
-function addPostMessage(
-	client: FakeWindowClient,
-	handler: (message: unknown, transfer?: Transferable[]) => void
-) {
-	const postMessage = vi.fn(handler);
-	client.postMessage = postMessage as unknown as PushWindowClient["postMessage"];
-	return postMessage;
-}
-
-function transferredPort(transfer?: Transferable[]): FakeMessagePort {
-	const port = transfer?.[0] as unknown as FakeMessagePort | undefined;
-	if (!port) throw new Error("expected a transferred MessagePort");
-	return port;
+function subscriptionWithKey(
+	applicationServerKey: ArrayBuffer | null | undefined
+): BrowserPushSubscription {
+	return {
+		endpoint: "https://push.example/key",
+		expirationTime: null,
+		...(applicationServerKey === undefined ? {} : { options: { applicationServerKey } }),
+		toJSON: () => ({}),
+		unsubscribe: vi.fn().mockResolvedValue(true),
+	};
 }
 
 describe("push payload validation", () => {
@@ -262,49 +234,25 @@ describe("generic notification copy", () => {
 	});
 });
 
-describe("focused-window suppression", () => {
-	it("suppresses only a visible and focused same-origin window on the same issue", () => {
-		const focused = windowClient(`${ORIGIN}${ISSUE_PATH}`, {
+describe("push always shows a visible notification", () => {
+	it("shows a generic notification even when a focused same-origin window is on the same issue", async () => {
+		const focusedExact = windowClient(`${ORIGIN}${ISSUE_PATH}`, {
 			focused: true,
 			visibilityState: "visible",
 		});
-		expect(hasFocusedWindowForIssue([focused], ISSUE_PATH, ORIGIN)).toBe(true);
-
+		const focusedPretty = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, {
+			focused: true,
+			visibilityState: "visible",
+		});
 		const hidden = windowClient(`${ORIGIN}${ISSUE_PATH}`, {
 			focused: true,
 			visibilityState: "hidden",
 		});
-		const unfocused = windowClient(`${ORIGIN}${ISSUE_PATH}`, {
-			focused: false,
-			visibilityState: "visible",
-		});
-		const otherPage = windowClient(`${ORIGIN}/issues/view?id=another-issue`, {
-			focused: true,
-			visibilityState: "visible",
-		});
-		const otherOrigin = windowClient(`https://other.example${ISSUE_PATH}`, {
-			focused: true,
-			visibilityState: "visible",
-		});
-		expect(hasFocusedWindowForIssue([hidden], ISSUE_PATH, ORIGIN)).toBe(false);
-		expect(hasFocusedWindowForIssue([unfocused], ISSUE_PATH, ORIGIN)).toBe(false);
-		expect(hasFocusedWindowForIssue([otherPage], ISSUE_PATH, ORIGIN)).toBe(false);
-		expect(hasFocusedWindowForIssue([otherOrigin], ISSUE_PATH, ORIGIN)).toBe(false);
-	});
-
-	it("shows the notification without even checking windows for an invalid payload", async () => {
-		const { scope, showNotification, matchAll } = fakeScope();
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: "https://evil.example/x" }));
-		expect(matchAll).not.toHaveBeenCalled();
-		expect(showNotification).not.toHaveBeenCalled();
-	});
-
-	it("shows a generic notification when no focused window is reading the issue", async () => {
-		const { scope, showNotification, matchAll } = fakeScope([
-			windowClient(`${ORIGIN}${ISSUE_PATH}`, { focused: false }),
-		]);
+		const { scope, showNotification, matchAll } = fakeScope([focusedExact, focusedPretty, hidden]);
 		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-		expect(matchAll).toHaveBeenCalledWith({ type: "window", includeUncontrolled: true });
+		// WebKit requires a visible notification for every delivered push; the SW must not
+		// query or suppress focused pages.
+		expect(matchAll).not.toHaveBeenCalled();
 		expect(showNotification).toHaveBeenCalledTimes(1);
 		expect(showNotification).toHaveBeenCalledWith(PUSH_NOTIFICATION_TITLE, {
 			body: "You have a new assignment",
@@ -314,18 +262,14 @@ describe("focused-window suppression", () => {
 		});
 	});
 
-	it("suppresses the notification when the focused window is reading the same issue", async () => {
-		const { scope, showNotification } = fakeScope([
-			windowClient(`${ORIGIN}${ISSUE_PATH}`, { focused: true, visibilityState: "visible" }),
-		]);
+	it("shows a reply notification for a focused pretty-URL tab without querying pages", async () => {
+		const focusedPretty = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, {
+			focused: true,
+			visibilityState: "visible",
+		});
+		const { scope, showNotification, matchAll } = fakeScope([focusedPretty]);
 		await handlePushEvent(scope, pushEvent({ kind: "reply", path: ISSUE_PATH }));
-		expect(showNotification).not.toHaveBeenCalled();
-	});
-
-	it("still shows the notification when the window query fails (fail open)", async () => {
-		const { scope, showNotification, matchAll } = fakeScope();
-		matchAll.mockRejectedValueOnce(new Error("clients unavailable"));
-		await handlePushEvent(scope, pushEvent({ kind: "reply", path: ISSUE_PATH }));
+		expect(matchAll).not.toHaveBeenCalled();
 		expect(showNotification).toHaveBeenCalledWith(PUSH_NOTIFICATION_TITLE, {
 			body: "You have a new reply",
 			tag: `projektor-issue:${ISSUE_ID}`,
@@ -334,151 +278,23 @@ describe("focused-window suppression", () => {
 		});
 	});
 
+	it("shows the notification without checking windows for an invalid payload", async () => {
+		const { scope, showNotification, matchAll } = fakeScope();
+		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: "https://evil.example/x" }));
+		expect(matchAll).not.toHaveBeenCalled();
+		expect(showNotification).not.toHaveBeenCalled();
+	});
+
 	it("ignores a push with no data", async () => {
 		const { scope, showNotification } = fakeScope();
 		await handlePushEvent(scope, pushEvent(null));
 		expect(showNotification).not.toHaveBeenCalled();
 	});
-});
 
-describe("focused issue viewing query (pretty URLs)", () => {
-	it("extracts the issue id from the validated push path", () => {
+	it("extracts the issue id from the validated push path for the notification tag", () => {
 		expect(issueIdFromPushPath(ISSUE_PATH)).toBe(ISSUE_ID);
 		expect(issueIdFromPushPath("/projects/PROJ/issues/42/title")).toBeNull();
 		expect(issueIdFromPushPath(`https://evil.example${ISSUE_PATH}`)).toBeNull();
-	});
-
-	it("suppresses the push when a focused pretty-URL issue tab replies true", async () => {
-		const client = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, {
-			focused: true,
-			visibilityState: "visible",
-		});
-		const postMessage = addPostMessage(client, (message, transfer) => {
-			expect(message).toEqual({ type: PUSH_VIEWING_ISSUE_MESSAGE_TYPE, issueId: ISSUE_ID });
-			expect(transfer).toHaveLength(1);
-			transferredPort(transfer).postMessage(true);
-		});
-		const { scope, showNotification } = fakeScope([client]);
-
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-
-		expect(postMessage).toHaveBeenCalledTimes(1);
-		expect(showNotification).not.toHaveBeenCalled();
-	});
-
-	it("shows the push when the focused tab answers false or a non-boolean", async () => {
-		for (const answer of [false, "true", { viewing: true }, null]) {
-			const client = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, { focused: true });
-			addPostMessage(client, (_message, transfer) => {
-				transferredPort(transfer).postMessage(answer);
-			});
-			const { scope, showNotification } = fakeScope([client]);
-
-			await handlePushEvent(scope, pushEvent({ kind: "reply", path: ISSUE_PATH }));
-
-			expect(showNotification, String(answer)).toHaveBeenCalledTimes(1);
-		}
-	});
-
-	it("suppresses when any focused tab answers true", async () => {
-		const notViewing = windowClient(`${ORIGIN}/projects/PROJ/issues/1/one`, { focused: true });
-		addPostMessage(notViewing, (_message, transfer) => {
-			transferredPort(transfer).postMessage(false);
-		});
-		const viewing = windowClient(`${ORIGIN}/projects/PROJ/issues/2/two`, { focused: true });
-		addPostMessage(viewing, (_message, transfer) => {
-			transferredPort(transfer).postMessage(true);
-		});
-		const { scope, showNotification } = fakeScope([notViewing, viewing]);
-
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-
-		expect(showNotification).not.toHaveBeenCalled();
-	});
-
-	it("shows the push when the focused tab does not answer before the short timeout", async () => {
-		const client = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, {
-			focused: true,
-			visibilityState: "visible",
-		});
-		const postMessage = addPostMessage(client, () => {});
-		const { scope, showNotification } = fakeScope([client]);
-
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-
-		expect(PUSH_VIEWING_ISSUE_TIMEOUT_MS).toBe(300);
-		expect(postMessage).toHaveBeenCalledTimes(1);
-		expect(showNotification).toHaveBeenCalledTimes(1);
-	});
-
-	it("does not ask hidden, unfocused or cross-origin windows", async () => {
-		const hidden = windowClient(`${ORIGIN}/projects/PROJ/issues/1/one`, {
-			focused: true,
-			visibilityState: "hidden",
-		});
-		const hiddenPost = addPostMessage(hidden, () => {});
-		const unfocused = windowClient(`${ORIGIN}/projects/PROJ/issues/1/one`, {
-			focused: false,
-			visibilityState: "visible",
-		});
-		const unfocusedPost = addPostMessage(unfocused, () => {});
-		const foreign = windowClient("https://other.example/projects/PROJ/issues/1/one", {
-			focused: true,
-			visibilityState: "visible",
-		});
-		const foreignPost = addPostMessage(foreign, () => {});
-		const { scope, showNotification } = fakeScope([hidden, unfocused, foreign]);
-
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-
-		expect(hiddenPost).not.toHaveBeenCalled();
-		expect(unfocusedPost).not.toHaveBeenCalled();
-		expect(foreignPost).not.toHaveBeenCalled();
-		expect(showNotification).toHaveBeenCalledTimes(1);
-	});
-
-	it("keeps the exact-path fast path without messaging the focused tab", async () => {
-		const client = windowClient(`${ORIGIN}${ISSUE_PATH}`, {
-			focused: true,
-			visibilityState: "visible",
-		});
-		const postMessage = addPostMessage(client, () => {});
-		const { scope, showNotification } = fakeScope([client]);
-
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-
-		expect(postMessage).not.toHaveBeenCalled();
-		expect(showNotification).not.toHaveBeenCalled();
-	});
-
-	it("shows immediately when a focused tab has no postMessage support", async () => {
-		const client = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, { focused: true });
-		const { scope, showNotification } = fakeScope([client]);
-
-		await handlePushEvent(scope, pushEvent({ kind: "assignment", path: ISSUE_PATH }));
-
-		expect(showNotification).toHaveBeenCalledTimes(1);
-	});
-
-	it("times out politely and closes the worker port when no page replies", async () => {
-		const client = windowClient(`${ORIGIN}/projects/PROJ/issues/42/title`, {
-			focused: true,
-			visibilityState: "visible",
-		});
-		const postMessage = addPostMessage(client, () => {});
-		const channels: FakeMessageChannel[] = [];
-		const started = Date.now();
-
-		const viewing = await queryFocusedIssueViewers([client], ISSUE_ID, ORIGIN, 25, () => {
-			const channel = new FakeMessageChannel();
-			channels.push(channel);
-			return channel;
-		});
-
-		expect(viewing).toBe(false);
-		expect(Date.now() - started).toBeGreaterThanOrEqual(15);
-		expect(postMessage).toHaveBeenCalledTimes(1);
-		expect(channels[0]?.port1.closed).toBe(true);
 	});
 });
 
@@ -699,5 +515,84 @@ describe("VAPID key and subscription helpers", () => {
 	it("bounds awaits with withTimeout", async () => {
 		expect(await withTimeout(Promise.resolve("done"), 50)).toBe("done");
 		expect(await withTimeout(new Promise<string>(() => {}), 5)).toBeNull();
+	});
+
+	it("compares the browser subscription key with the current VAPID key", () => {
+		const matching = subscriptionWithKey(new Uint8Array([1, 2, 3]).buffer);
+		expect(pushSubscriptionKeyState(matching, "AQID")).toBe("match");
+		expect(
+			pushSubscriptionKeyState(subscriptionWithKey(new Uint8Array([9, 9, 9]).buffer), "AQID")
+		).toBe("mismatch");
+		expect(pushSubscriptionKeyState(subscriptionWithKey(null), "AQID")).toBe("unknown");
+		expect(pushSubscriptionKeyState(subscriptionWithKey(undefined), "AQID")).toBe("unknown");
+		expect(pushSubscriptionKeyState(subscriptionWithKey(new ArrayBuffer(0)), "AQID")).toBe(
+			"unknown"
+		);
+		expect(pushSubscriptionKeyState(matching, "not-valid!")).toBe("unknown");
+	});
+
+	it("returns an existing subscription whose key matches and refuses to reuse another key", async () => {
+		const matching = subscriptionWithKey(new Uint8Array([1, 2, 3]).buffer);
+		const mismatched = subscriptionWithKey(new Uint8Array([9, 9, 9]).buffer);
+		const original = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+		const stubManager = (subscription: BrowserPushSubscription | null) => {
+			const manager = {
+				getSubscription: vi.fn().mockResolvedValue(subscription),
+				subscribe: vi.fn(),
+			};
+			const registration = { pushManager: manager };
+			Object.defineProperty(navigator, "serviceWorker", {
+				configurable: true,
+				value: {
+					ready: Promise.resolve(registration),
+					getRegistration: vi.fn().mockResolvedValue(registration),
+				},
+			});
+			return manager;
+		};
+		try {
+			const matchingManager = stubManager(matching);
+			expect(await subscribeBrowserPush("AQID")).toBe(matching);
+			expect(matchingManager.subscribe).not.toHaveBeenCalled();
+
+			const mismatchedManager = stubManager(mismatched);
+			await expect(subscribeBrowserPush("AQID")).rejects.toThrow(/different notification key/i);
+			expect(mismatchedManager.subscribe).not.toHaveBeenCalled();
+		} finally {
+			if (original) {
+				Object.defineProperty(navigator, "serviceWorker", original);
+			} else {
+				delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+			}
+		}
+	});
+
+	it("persists only a non-identifying cleanup marker and clears it", () => {
+		localStorage.removeItem(PUSH_CLEANUP_PENDING_KEY);
+		expect(isPushCleanupPending()).toBe(false);
+		markPushCleanupPending();
+		expect(isPushCleanupPending()).toBe(true);
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBe("1");
+		expect(PUSH_CLEANUP_GUIDANCE).toMatch(/site settings/i);
+		clearPushCleanupPending();
+		expect(isPushCleanupPending()).toBe(false);
+	});
+
+	it("tracks a failed browser cleanup in the pending marker", async () => {
+		clearPushCleanupPending();
+		const failing = subscriptionWithKey(undefined);
+		failing.unsubscribe = vi.fn().mockResolvedValue(false);
+		expect(await unsubscribePushAndTrackCleanup(failing)).toBe(false);
+		expect(isPushCleanupPending()).toBe(true);
+
+		const ok = subscriptionWithKey(undefined);
+		ok.unsubscribe = vi.fn().mockResolvedValue(true);
+		expect(await unsubscribePushAndTrackCleanup(ok)).toBe(true);
+		expect(isPushCleanupPending()).toBe(false);
+	});
+
+	it("does not touch the service worker when no cleanup is pending", async () => {
+		clearPushCleanupPending();
+		await expect(retryPendingPushCleanup()).resolves.toBe("none");
 	});
 });

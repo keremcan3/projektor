@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PUSH_CLEANUP_GUIDANCE, PUSH_CLEANUP_PENDING_KEY } from "../utils/push";
 import { AccountMenu } from "./AccountMenu";
 
 function stubMeFetch(outcome: { ok: true; name: string; email: string } | { ok: false }) {
@@ -492,11 +493,16 @@ describe("AccountMenu — notifications link and push cleanup on logout/account 
 	afterEach(() => {
 		locationStub?.restore();
 		locationStub = null;
+		localStorage.removeItem(PUSH_CLEANUP_PENDING_KEY);
 		if (originalServiceWorker) {
 			Object.defineProperty(navigator, "serviceWorker", originalServiceWorker);
 		} else {
 			delete (navigator as unknown as Record<string, unknown>).serviceWorker;
 		}
+	});
+
+	beforeEach(() => {
+		localStorage.removeItem(PUSH_CLEANUP_PENDING_KEY);
 	});
 
 	it("links to notification settings from the account menu", async () => {
@@ -602,5 +608,48 @@ describe("AccountMenu — notifications link and push cleanup on logout/account 
 		expect(
 			fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/check")
 		).toBe(false);
+	});
+
+	it("persists a safe cleanup marker when logout cleanup fails and retries on the next load", async () => {
+		const location = stubLocationForLogout();
+		const existing = makePushSubscription();
+		existing.unsubscribe.mockRejectedValue(new Error("push service unavailable"));
+		installPushBrowser(existing);
+		stubMenuFetch({ checkOwned: true, removeFails: true });
+
+		const first = render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
+
+		await vi.waitFor(() => expect(location.assign).toHaveBeenCalledWith("/cdn-cgi/access/logout"));
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBe("1");
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).not.toContain(existing.endpoint);
+		first.unmount();
+
+		existing.unsubscribe.mockResolvedValue(true);
+		render(<AccountMenu />);
+
+		await vi.waitFor(() => expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBeNull());
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(2);
+	});
+
+	it("shows guidance when account-switch cleanup cannot unsubscribe, then recovers on reconnect", async () => {
+		const existing = makePushSubscription();
+		existing.unsubscribe.mockResolvedValue(false);
+		installPushBrowser(existing);
+		stubMenuFetch({ checkOwned: false });
+
+		render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		await vi.waitFor(() => expect(existing.unsubscribe).toHaveBeenCalled());
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBe("1");
+		expect(await screen.findByText(PUSH_CLEANUP_GUIDANCE)).toBeTruthy();
+
+		existing.unsubscribe.mockResolvedValue(true);
+		fireEvent(window, new Event("online"));
+
+		await vi.waitFor(() => expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBeNull());
+		await vi.waitFor(() => expect(screen.queryByText(PUSH_CLEANUP_GUIDANCE)).toBeNull());
 	});
 });

@@ -33,16 +33,6 @@ export function pushProjectPreferencePath(projectId: string): string {
 	return `${PUSH_PREFERENCES_PATH}/${encodeURIComponent(projectId)}`;
 }
 
-// Service-worker → page query for the focused issue. The page-side responder is tracked
-// separately; the worker only sends this shape and waits briefly for a boolean reply.
-export const PUSH_VIEWING_ISSUE_MESSAGE_TYPE = "projektor:is-viewing-issue";
-export const PUSH_VIEWING_ISSUE_TIMEOUT_MS = 300;
-
-export interface PushViewingIssueMessage {
-	type: typeof PUSH_VIEWING_ISSUE_MESSAGE_TYPE;
-	issueId: string;
-}
-
 // The server only sends { kind, path }: an allowlisted same-origin issue route and a
 // fixed category. Anything else is dropped without showing a notification.
 const MAX_PUSH_PAYLOAD_CHARS = 512;
@@ -148,27 +138,6 @@ export interface PushWindowClient {
 	visibilityState: string;
 	focus(): Promise<unknown>;
 	navigate?(url: string): Promise<unknown>;
-	/** Ask this page whether it is viewing an issue; older clients may omit it. */
-	postMessage?(message: unknown, transfer?: Transferable[]): void;
-}
-
-/** Minimal MessagePort surface so the worker query is testable without a browser worker. */
-export interface PushMessagePort {
-	onmessage: ((event: { data?: unknown }) => void) | null;
-	postMessage?(message: unknown): void;
-	start?(): void;
-	close?(): void;
-}
-
-export interface PushMessageChannel {
-	port1: PushMessagePort;
-	port2: PushMessagePort;
-}
-
-export type PushMessageChannelFactory = () => PushMessageChannel;
-
-function defaultMessageChannelFactory(): PushMessageChannel {
-	return new MessageChannel() as unknown as PushMessageChannel;
 }
 
 export interface PushEventLike {
@@ -227,95 +196,6 @@ export function isSameOriginWindow(url: string, origin: string): boolean {
 	}
 }
 
-/** A visible, focused same-origin window already reading the same issue suppresses the push. */
-export function hasFocusedWindowForIssue(
-	clients: readonly PushWindowClient[],
-	path: string,
-	origin: string
-): boolean {
-	return clients.some(
-		(client) =>
-			client.focused === true &&
-			client.visibilityState === "visible" &&
-			sameOriginPath(client.url, path, origin)
-	);
-}
-
-/**
- * Ask every focused, visible, same-origin window whether it is showing `issueId`.
- *
- * A focused tab can canonicalize to a pretty issue URL (`/projects/KEY/issues/N/title`)
- * that the worker cannot map back to the push path's UUID. The message carries only the
- * issue id; the page answers `true`/`false` on the transferred port. Suppress the push
- * when any page answers `true`; show it when nobody answers within `timeoutMs` (the page
- * may belong to an older bundle, be busy, or not have the responder).
- */
-export function queryFocusedIssueViewers(
-	clients: readonly PushWindowClient[],
-	issueId: string,
-	origin: string,
-	timeoutMs = PUSH_VIEWING_ISSUE_TIMEOUT_MS,
-	createChannel: PushMessageChannelFactory = defaultMessageChannelFactory
-): Promise<boolean> {
-	const targets = clients.filter(
-		(client) =>
-			client.focused === true &&
-			client.visibilityState === "visible" &&
-			isSameOriginWindow(client.url, origin) &&
-			typeof client.postMessage === "function"
-	);
-	if (targets.length === 0) return Promise.resolve(false);
-
-	return new Promise<boolean>((resolve) => {
-		let settled = false;
-		let pending = targets.length;
-		const channels: PushMessageChannel[] = [];
-		const timer = setTimeout(() => finish(false), timeoutMs);
-
-		function finish(viewing: boolean) {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			for (const channel of channels) {
-				try {
-					channel.port1.close?.();
-				} catch {}
-			}
-			resolve(viewing);
-		}
-
-		for (const client of targets) {
-			let channel: PushMessageChannel;
-			try {
-				channel = createChannel();
-			} catch {
-				pending -= 1;
-				if (pending === 0) finish(false);
-				continue;
-			}
-			channels.push(channel);
-			channel.port1.onmessage = (event) => {
-				if (event?.data === true) {
-					finish(true);
-					return;
-				}
-				pending -= 1;
-				if (pending === 0) finish(false);
-			};
-			try {
-				channel.port1.start?.();
-				client.postMessage?.(
-					{ type: PUSH_VIEWING_ISSUE_MESSAGE_TYPE, issueId } satisfies PushViewingIssueMessage,
-					[channel.port2 as unknown as Transferable]
-				);
-			} catch {
-				pending -= 1;
-				if (pending === 0) finish(false);
-			}
-		}
-	});
-}
-
 /**
  * Prefer a same-origin window already on the issue, then any same-origin window; the
  * click handler focuses it and navigates to the issue so the page re-reads and re-checks
@@ -339,21 +219,11 @@ export async function handlePushEvent(
 	const payload = parsePushPayload(readPushMessage(event.data), scope.location.origin);
 	if (!payload) return;
 
-	let windows: PushWindowClient[] = [];
-	try {
-		windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
-	} catch {
-		// A failed focus check must not swallow the notification.
-	}
-	if (hasFocusedWindowForIssue(windows, payload.path, scope.location.origin)) return;
-
-	// The URL check above covers the canonical /issues/view?id=… path. A focused tab may
-	// have canonicalized to a pretty issue URL, so ask the visible focused pages directly.
-	const issueId = issueIdFromPushPath(payload.path);
-	if (issueId && (await queryFocusedIssueViewers(windows, issueId, scope.location.origin))) {
-		return;
-	}
-
+	// Every push that reaches the device must show a visible notification: WebKit revokes
+	// a push subscription that receives a push without one. Duplicate suppression belongs
+	// on the server (presence while the realtime hub is available), not here; without the
+	// hub a focused tab may occasionally receive an extra alert for the same issue, and the
+	// shared issue tag still replaces any existing notification rather than stacking.
 	await scope.registration.showNotification(
 		PUSH_NOTIFICATION_TITLE,
 		pushNotificationOptions(payload)
@@ -495,9 +365,14 @@ export interface PushSubscriptionJsonLike {
 	keys?: { p256dh?: string; auth?: string };
 }
 
+export interface BrowserPushSubscriptionOptions {
+	applicationServerKey?: ArrayBuffer | null;
+}
+
 export interface BrowserPushSubscription {
 	endpoint: string;
 	expirationTime: number | null;
+	options?: BrowserPushSubscriptionOptions | null;
 	toJSON(): PushSubscriptionJsonLike;
 	getKey?: (name: "p256dh" | "auth") => ArrayBuffer | null;
 	unsubscribe(): Promise<boolean>;
@@ -588,7 +463,12 @@ export async function subscribeBrowserPush(publicKey: string): Promise<BrowserPu
 		throw new Error("Push notifications are not available in this browser.");
 	}
 	const existing = await manager.getSubscription();
-	if (existing) return existing;
+	if (existing) {
+		if (pushSubscriptionKeyState(existing, publicKey) === "match") return existing;
+		throw new Error(
+			"The existing notification subscription uses a different notification key. Re-enable notifications to replace it."
+		);
+	}
 	const applicationServerKey = urlBase64ToUint8Array(publicKey);
 	return manager.subscribe({ userVisibleOnly: true, applicationServerKey });
 }
@@ -602,6 +482,129 @@ export async function unsubscribeBrowserPush(
 	} catch {
 		return false;
 	}
+}
+
+export const PUSH_CLEANUP_PENDING_KEY = "projektor:push-cleanup-pending";
+
+export const PUSH_CLEANUP_GUIDANCE =
+	"Notifications from an earlier sign-in could not be turned off on this browser. Open your browser's site settings for this site and reset its notification permission or clear site data to disconnect this device, then reload this page.";
+
+// safe-ls: this flag holds no user, device, subscription or endpoint identifier, never
+// reaches an API request or UI state as identity, and a stale flag only triggers a
+// best-effort browser unsubscribe that is retried and cleared on the next load.
+export function markPushCleanupPending(): void {
+	try {
+		localStorage.setItem(PUSH_CLEANUP_PENDING_KEY, "1");
+	} catch {}
+}
+
+export function clearPushCleanupPending(): void {
+	try {
+		localStorage.removeItem(PUSH_CLEANUP_PENDING_KEY);
+	} catch {}
+}
+
+export function isPushCleanupPending(): boolean {
+	try {
+		return localStorage.getItem(PUSH_CLEANUP_PENDING_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Unsubscribe, recording a safe pending-cleanup marker when the browser refuses. The
+ * caller can keep going (logout must not block); a later load retries the unsubscribe.
+ */
+export async function unsubscribePushAndTrackCleanup(
+	subscription: BrowserPushSubscription
+): Promise<boolean> {
+	const ok = await unsubscribeBrowserPush(subscription);
+	if (ok) clearPushCleanupPending();
+	else markPushCleanupPending();
+	return ok;
+}
+
+export type PushSubscriptionCleanupResult = "none" | "cleaned" | "failed";
+
+/**
+ * Inspect the active service worker registration and unsubscribe any browser subscription
+ * that is still present. A missing subscription clears the pending marker; an unreadable
+ * registration/subscription returns "failed" and leaves the marker in place.
+ */
+export async function cleanupBrowserPushSubscription(
+	timeoutMs = 1500
+): Promise<PushSubscriptionCleanupResult> {
+	if (detectPushSupport() !== "supported") return "failed";
+	const registration = await waitForServiceWorkerRegistration(timeoutMs);
+	const manager = pushManagerOf(registration);
+	if (!manager || typeof manager.getSubscription !== "function") return "failed";
+	let subscription: BrowserPushSubscription | null;
+	try {
+		subscription = (await manager.getSubscription()) ?? null;
+	} catch {
+		return "failed";
+	}
+	if (!subscription) {
+		clearPushCleanupPending();
+		return "none";
+	}
+	return (await unsubscribePushAndTrackCleanup(subscription)) ? "cleaned" : "failed";
+}
+
+/**
+ * Retry a browser cleanup recorded earlier (logout or account-switch failure). Does
+ * nothing when no marker is set, so ordinary page loads never wait on the service worker.
+ */
+export async function retryPendingPushCleanup(
+	timeoutMs = 1500
+): Promise<PushSubscriptionCleanupResult> {
+	if (!isPushCleanupPending()) return "none";
+	const result = await cleanupBrowserPushSubscription(timeoutMs);
+	if (result === "none") {
+		clearPushCleanupPending();
+		return "cleaned";
+	}
+	return result;
+}
+
+export type PushSubscriptionKeyState = "match" | "mismatch" | "unknown";
+
+export function pushSubscriptionApplicationServerKey(
+	subscription: BrowserPushSubscription
+): Uint8Array | null {
+	const key = subscription.options?.applicationServerKey;
+	if (!key) return null;
+	try {
+		const bytes = new Uint8Array(key);
+		return bytes.length > 0 ? bytes : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Compare the key a browser subscription was created with against the current VAPID
+ * public key. Missing/unreadable key metadata is "unknown" rather than a match, so the
+ * settings page never treats an unverifiable subscription as active after a rotation.
+ */
+export function pushSubscriptionKeyState(
+	subscription: BrowserPushSubscription,
+	publicKey: string
+): PushSubscriptionKeyState {
+	const actual = pushSubscriptionApplicationServerKey(subscription);
+	if (!actual) return "unknown";
+	let expected: Uint8Array;
+	try {
+		expected = urlBase64ToUint8Array(publicKey);
+	} catch {
+		return "unknown";
+	}
+	if (actual.length !== expected.length) return "mismatch";
+	for (let i = 0; i < actual.length; i++) {
+		if (actual[i] !== expected[i]) return "mismatch";
+	}
+	return "match";
 }
 
 export function isPushSubscriptionExpired(
