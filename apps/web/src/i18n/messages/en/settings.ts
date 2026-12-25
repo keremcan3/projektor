@@ -14,6 +14,97 @@ export const settings = {
 	"settings.connect.other.beforeCode":
 		"Follow the three steps above. Projektor speaks MCP over Streamable HTTP (JSON-RPC 2.0) and accepts either an OAuth sign-in or an",
 	"settings.connect.other.summary": "Other / custom client",
+	"settings.connect.picker.addServerCommand": "Add the server with the command above.",
+	"settings.connect.picker.antigravity.afterUrl": ") and",
+	"settings.connect.picker.antigravity.authenticate": "Authenticate",
+	"settings.connect.picker.antigravity.in": "in",
+	"settings.connect.picker.antigravity.oauthAfter": ", press Enter, and choose",
+	"settings.connect.picker.antigravity.oauthBefore": "Open",
+	"settings.connect.picker.antigravity.oauthBetween":
+		"in Antigravity CLI, select the server marked",
+	"settings.connect.picker.antigravity.oauthEnd": ".",
+	"settings.connect.picker.antigravity.or": "(or",
+	"settings.connect.picker.antigravity.step1After": "makes the transport explicit.",
+	"settings.connect.picker.antigravity.step1Before":
+		"Add the remote server with the command above. The URL is auto-detected if it starts with",
+	"settings.connect.picker.antigravity.step1Between": ";",
+	"settings.connect.picker.antigravity.tokenAfterToken": "in the header. Alternatively set",
+	"settings.connect.picker.antigravity.tokenEnd": ".",
+	"settings.connect.picker.antigravity.under": "under",
+	"settings.connect.picker.antigravity.verifyAfter": ", then make a read-only",
+	"settings.connect.picker.apiToken": "API token",
+	"settings.connect.picker.call": "call.",
+	"settings.connect.picker.callConfirmWorkspace": "call; confirm your workspace appears.",
+	"settings.connect.picker.chatgpt.step1Between": "and select",
+	"settings.connect.picker.chatgpt.step1End": ".",
+	"settings.connect.picker.chatgpt.step1Start":
+		"In ChatGPT on the web (Business or Enterprise/Edu), open",
+	"settings.connect.picker.chatgpt.step2Between":
+		", choose OAuth, accept the risk warning, and select",
+	"settings.connect.picker.chatgpt.step2End": ".",
+	"settings.connect.picker.chatgpt.step2Start": "Enter a name, put the server URL under",
+	"settings.connect.picker.chatgpt.step3After": "in a new chat to select it.",
+	"settings.connect.picker.chatgpt.step3Before":
+		"Sign in and approve the consent screen. Review the discovered tools, install the plugin, and type",
+	"settings.connect.picker.chatgpt.step4After":
+		"and confirm your workspace appears. On Business only admins and owners can create one; older accounts use",
+	"settings.connect.picker.chatgpt.step4Before": "Verify by asking ChatGPT to run",
+	"settings.connect.picker.chatgpt.step4End": ".",
+	"settings.connect.picker.claudeApp.step1":
+		'Open Settings → Connectors and click "Add custom connector". Paste the server URL and leave the advanced settings empty.',
+	"settings.connect.picker.claudeApp.step2":
+		"Sign in and approve the consent screen. Custom connectors need a paid Claude plan; the connector also works in Claude Desktop.",
+	"settings.connect.picker.claudeApp.step3After": "and confirm your workspace appears.",
+	"settings.connect.picker.claudeApp.step3Before": "Verify by asking Claude to run",
+	"settings.connect.picker.claudeCode.oauthAfter": "and follow the sign-in in Claude Code.",
+	"settings.connect.picker.claudeCode.tokenAfter": "in the command's header.",
+	"settings.connect.picker.claudeCode.verifyBetween": "and a read-only",
+	"settings.connect.picker.clientOther": "Other / custom",
+	"settings.connect.picker.codex.oauthAfter": "and approve the sign-in in the browser.",
+	"settings.connect.picker.codex.tokenAfter": "as the bearer token; no OAuth sign-in is needed.",
+	"settings.connect.picker.codex.tokenBefore": "Codex sends",
+	"settings.connect.picker.codex.tokenExportBefore":
+		"Create a scoped workspace API token on this page (admins only), then export it:",
+	"settings.connect.picker.codex.tokenExportEnd": ".",
+	"settings.connect.picker.codex.verifyAfter": "call.",
+	"settings.connect.picker.codex.verifyBefore": "Verify in the Codex TUI: type",
+	"settings.connect.picker.codex.verifyBetween": "to see the server, then make a read-only",
+	"settings.connect.picker.command": "Command",
+	"settings.connect.picker.copyCommand": "Copy command",
+	"settings.connect.picker.copyServerUrl": "Copy server URL",
+	"settings.connect.picker.createTokenReplace":
+		"Create a scoped workspace API token on this page (admins only) and replace",
+	"settings.connect.picker.dcrNote":
+		"Projektor does not support Dynamic Client Registration (DCR), the OAuth step where a client signs itself up with the server to get a client ID, so a client that can only register itself should use a token instead.",
+	"settings.connect.picker.group.antigravity": "Antigravity",
+	"settings.connect.picker.group.chatgptCodex": "ChatGPT & Codex",
+	"settings.connect.picker.group.claude": "Claude & Claude Code",
+	"settings.connect.picker.group.others": "Others / custom",
+	"settings.connect.picker.heading": "Which client are you using?",
+	"settings.connect.picker.intro":
+		"Pick a client to see its exact setup steps, sign-in options and copyable command or server URL. Only the walkthroughs marked verified have been checked against projektor.",
+	"settings.connect.picker.notChecked": "This walkthrough has not been checked against projektor.",
+	"settings.connect.picker.notVerified": "Not verified",
+	"settings.connect.picker.oauth": "OAuth",
+	"settings.connect.picker.other.addServerAfter": "(JSON-RPC 2.0) and paste the server URL above.",
+	"settings.connect.picker.other.addServerBefore": "In your client, add a remote MCP server using",
+	"settings.connect.picker.other.createToken":
+		"Create a scoped workspace API token on this page (admins only).",
+	"settings.connect.picker.other.oauthStep":
+		"Choose OAuth and complete the sign-in; review the permissions it requests.",
+	"settings.connect.picker.other.sendTokenAfter":
+		"in your client's custom header or secret setting.",
+	"settings.connect.picker.other.sendTokenBefore": "Send the token as",
+	"settings.connect.picker.other.verifyBefore":
+		"Verify by listing the available tools and making a read-only",
+	"settings.connect.picker.prompt": "Select a client above to see its setup steps.",
+	"settings.connect.picker.run": "Run",
+	"settings.connect.picker.serverUrl": "Server URL",
+	"settings.connect.picker.signInMethod": "Sign-in method",
+	"settings.connect.picker.signInMethodLabel": "Sign-in method:",
+	"settings.connect.picker.streamableHttp": "Streamable HTTP",
+	"settings.connect.picker.verified": "Verified",
+	"settings.connect.picker.verifyWith": "Verify with",
 	"settings.connect.scopeNote":
 		"What you can see and do is automatically scoped to your workspace role and group access.",
 	"settings.connect.serverUrlFailed":

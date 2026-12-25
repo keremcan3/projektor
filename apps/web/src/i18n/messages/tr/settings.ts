@@ -15,6 +15,100 @@ export const settings = {
 	"settings.connect.other.beforeCode":
 		"Yukarıdaki üç adımı izleyin. Projektor, MCP'yi Streamable HTTP (JSON-RPC 2.0) üzerinden konuşur ve OAuth ile oturum açmayı ya da bir",
 	"settings.connect.other.summary": "Diğer / özel istemci",
+	"settings.connect.picker.addServerCommand": "Sunucuyu yukarıdaki komutla ekleyin.",
+	"settings.connect.picker.antigravity.afterUrl": ") ve",
+	"settings.connect.picker.antigravity.authenticate": "Authenticate",
+	"settings.connect.picker.antigravity.in": "altında",
+	"settings.connect.picker.antigravity.oauthAfter":
+		" olarak işaretlenmiş sunucuyu seçin, Enter'a basın ve",
+	"settings.connect.picker.antigravity.oauthBefore": "Antigravity CLI'da",
+	"settings.connect.picker.antigravity.oauthBetween": "açın ve",
+	"settings.connect.picker.antigravity.oauthEnd": " öğesini seçin.",
+	"settings.connect.picker.antigravity.or": "(veya",
+	"settings.connect.picker.antigravity.step1After": "taşıma türünü açıkça belirtir.",
+	"settings.connect.picker.antigravity.step1Before":
+		"Uzak sunucuyu yukarıdaki komutla ekleyin. URL,",
+	"settings.connect.picker.antigravity.step1Between": " ile başlıyorsa otomatik algılanır;",
+	"settings.connect.picker.antigravity.tokenAfterToken": "yerine koyun. Alternatif olarak",
+	"settings.connect.picker.antigravity.tokenEnd": " içinde belirtin.",
+	"settings.connect.picker.antigravity.under": "ayarlarını",
+	"settings.connect.picker.antigravity.verifyAfter": ", ardından salt okunur bir",
+	"settings.connect.picker.apiToken": "API token",
+	"settings.connect.picker.call": "çağrısı yapın.",
+	"settings.connect.picker.callConfirmWorkspace":
+		"çağrısı yapın; çalışma alanınızın göründüğünü onaylayın.",
+	"settings.connect.picker.chatgpt.step1Between": "bölümünü açın ve",
+	"settings.connect.picker.chatgpt.step1End": " seçeneğini seçin.",
+	"settings.connect.picker.chatgpt.step1Start": "Web'de ChatGPT'de (Business veya Enterprise/Edu)",
+	"settings.connect.picker.chatgpt.step2Between":
+		" altına koyun, OAuth'u seçin, risk uyarısını kabul edin ve",
+	"settings.connect.picker.chatgpt.step2End": " seçeneğini seçin.",
+	"settings.connect.picker.chatgpt.step2Start": "Bir ad girin, sunucu URL'sini",
+	"settings.connect.picker.chatgpt.step3After": "yazın.",
+	"settings.connect.picker.chatgpt.step3Before":
+		"Oturum açın ve izin ekranını onaylayın. Keşfedilen araçları inceleyin, eklentiyi yükleyin ve yeni bir sohbette seçmek için",
+	"settings.connect.picker.chatgpt.step4After":
+		"çalıştırmasını isteyerek doğrulayın ve çalışma alanınızın göründüğünü onaylayın. Business'ta yalnızca yöneticiler ve sahipler oluşturabilir; eski hesaplar",
+	"settings.connect.picker.chatgpt.step4Before": "ChatGPT'den",
+	"settings.connect.picker.chatgpt.step4End": " yolunu kullanır.",
+	"settings.connect.picker.claudeApp.step1":
+		'Settings → Connectors yolunu açın ve "Add custom connector" öğesine tıklayın. Sunucu URL\'sini yapıştırın ve gelişmiş ayarları boş bırakın.',
+	"settings.connect.picker.claudeApp.step2":
+		"Oturum açın ve izin ekranını onaylayın. Özel bağlayıcılar ücretli bir Claude planı gerektirir; bağlayıcı Claude Desktop'ta da çalışır.",
+	"settings.connect.picker.claudeApp.step3After":
+		"çalıştırmasını isteyerek doğrulayın ve çalışma alanınızın göründüğünü onaylayın.",
+	"settings.connect.picker.claudeApp.step3Before": "Claude'dan",
+	"settings.connect.picker.claudeCode.oauthAfter": "ve Claude Code'daki oturum açmayı izleyin.",
+	"settings.connect.picker.claudeCode.tokenAfter": "yerine koyun.",
+	"settings.connect.picker.claudeCode.verifyBetween": "ve salt okunur bir",
+	"settings.connect.picker.clientOther": "Diğer / özel",
+	"settings.connect.picker.codex.oauthAfter": "ve tarayıcıdaki oturum açmayı onaylayın.",
+	"settings.connect.picker.codex.tokenAfter":
+		"değerini bearer token olarak gönderir; OAuth ile oturum açmaya gerek yoktur.",
+	"settings.connect.picker.codex.tokenBefore": "Codex",
+	"settings.connect.picker.codex.tokenExportBefore":
+		"Bu sayfada kapsamlı bir çalışma alanı API token'ı oluşturun (yalnızca yöneticiler), ardından dışa aktarın:",
+	"settings.connect.picker.codex.tokenExportEnd": ".",
+	"settings.connect.picker.codex.verifyAfter": "çağrısı yapın.",
+	"settings.connect.picker.codex.verifyBefore": "Codex TUI'de doğrulayın: sunucuyu görmek için",
+	"settings.connect.picker.codex.verifyBetween": "yazın, ardından salt okunur bir",
+	"settings.connect.picker.command": "Komut",
+	"settings.connect.picker.copyCommand": "Komutu kopyala",
+	"settings.connect.picker.copyServerUrl": "Sunucu URL'sini kopyala",
+	"settings.connect.picker.createTokenReplace":
+		"Bu sayfada kapsamlı bir çalışma alanı API token'ı oluşturun (yalnızca yöneticiler) ve başlıktaki",
+	"settings.connect.picker.dcrNote":
+		"Projektor, bir istemcinin kendini sunucuya kaydettirip bir istemci kimliği aldığı OAuth adımı olan Dynamic Client Registration (DCR) desteğini sunmaz; bu yüzden yalnızca kendini kaydedebilen bir istemci bunun yerine bir token kullanmalıdır.",
+	"settings.connect.picker.group.antigravity": "Antigravity",
+	"settings.connect.picker.group.chatgptCodex": "ChatGPT ve Codex",
+	"settings.connect.picker.group.claude": "Claude ve Claude Code",
+	"settings.connect.picker.group.others": "Diğerleri / özel",
+	"settings.connect.picker.heading": "Hangi istemciyi kullanıyorsunuz?",
+	"settings.connect.picker.intro":
+		"Tam kurulum adımlarını, oturum açma seçeneklerini ve kopyalanabilir komutu ya da sunucu URL'sini görmek için bir istemci seçin. Yalnızca doğrulanmış olarak işaretlenen adımlar projektor ile kontrol edilmiştir.",
+	"settings.connect.picker.notChecked": "Bu adımlar projektor ile kontrol edilmemiştir.",
+	"settings.connect.picker.notVerified": "Doğrulanmadı",
+	"settings.connect.picker.oauth": "OAuth",
+	"settings.connect.picker.other.addServerAfter":
+		"(JSON-RPC 2.0) kullanarak uzak bir MCP sunucusu ekleyin ve yukarıdaki sunucu URL'sini yapıştırın.",
+	"settings.connect.picker.other.addServerBefore": "İstemcinizde",
+	"settings.connect.picker.other.createToken":
+		"Bu sayfada kapsamlı bir çalışma alanı API token'ı oluşturun (yalnızca yöneticiler).",
+	"settings.connect.picker.other.oauthStep":
+		"OAuth'u seçin ve oturum açmayı tamamlayın; istediği izinleri gözden geçirin.",
+	"settings.connect.picker.other.sendTokenAfter": "olarak gönderin.",
+	"settings.connect.picker.other.sendTokenBefore":
+		"Token'ı istemcinizin özel başlığında veya gizli ayarında",
+	"settings.connect.picker.other.verifyBefore":
+		"Kullanılabilir araçları listeleyip salt okunur bir",
+	"settings.connect.picker.prompt": "Kurulum adımlarını görmek için yukarıdan bir istemci seçin.",
+	"settings.connect.picker.run": "Şu komutu çalıştırın:",
+	"settings.connect.picker.serverUrl": "Sunucu URL'si",
+	"settings.connect.picker.signInMethod": "Oturum açma yöntemi",
+	"settings.connect.picker.signInMethodLabel": "Oturum açma yöntemi:",
+	"settings.connect.picker.streamableHttp": "Streamable HTTP",
+	"settings.connect.picker.verified": "Doğrulandı",
+	"settings.connect.picker.verifyWith": "Doğrulamak için",
 	"settings.connect.scopeNote":
 		"Görebilecekleriniz ve yapabilecekleriniz, çalışma alanı rolünüz ve grup erişiminizle otomatik olarak sınırlandırılır.",
 	"settings.connect.serverUrlFailed":
