@@ -92,4 +92,9 @@ export const issueDetail = {
 	"issueDetail.urlLabelPlaceholder": "Etiket (isteğe bağlı)",
 	"issueDetail.urlPlaceholder": "https://example.com/…",
 	"issueDetail.wikiPageUnavailable": "Wiki sayfası kullanılamıyor",
+	"issueDetail.backToIssues": "İşlere dön",
+	"issueDetail.deleted": "Bu iş silinmiş veya artık kullanılamıyor.",
+	"issueDetail.dismiss": "Kapat",
+	"issueDetail.thisIssueWasUpdatedWhile":
+		"Bu iş siz düzenlerken güncellendi. Kaydedilmemiş değişiklikleriniz korunuyor — kaydetmeden önce gözden geçirin.",
 } satisfies Record<IssueDetailKey, string>;

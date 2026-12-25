@@ -14,6 +14,7 @@ export const account = {
 	"account.logOut": "Log out",
 	"account.login": "Log in",
 	"account.menu": "Account",
+	"account.notifications": "Notifications",
 	"account.refreshSession": "Refresh session",
 	"account.sidebar": "Sidebar",
 	"account.sidebar.collapsed": "Collapsed",

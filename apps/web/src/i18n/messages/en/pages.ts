@@ -47,6 +47,10 @@ export const pages = {
 	"pages.tabs.wiki": "Wiki",
 	"pages.wiki.title": "Wiki — {brand}",
 	"pages.wikiTitle": "{title} — {brand} Wiki",
+	"pages.notifications.heading": "Notifications",
+	"pages.notifications.title": "Notifications — {brand}",
+	"pages.notifications.description":
+		"Get a browser notification when someone assigns you an issue or replies to one you are part of. Notifications stay off until you enable them on a device.",
 } as const;
 
 export type PagesKey = keyof typeof pages;

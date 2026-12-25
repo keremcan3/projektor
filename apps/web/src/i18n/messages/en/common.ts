@@ -132,6 +132,59 @@ export const common = {
 	"common.workspaceSlugInvalid": "Use 2–50 lowercase letters, numbers or dashes.",
 	"common.workspaceSlugRequired": "Enter the workspace slug.",
 	"common.yourNote": "Your note:",
+	"common.notificationsAreNotEnabledOn": "Notifications are not enabled on this server.",
+	"common.loadingNotificationSettings": "Loading notification settings…",
+	"common.signedInPeopleOnly": "Signed-in people only.",
+	"common.notificationsBelongToYourAccount":
+		"Notifications belong to your account, so the shared read-only viewer cannot enable them.",
+	"common.logIn": "Log in",
+	"common.toManageNotificationSettings": "to manage notification settings.",
+	"common.failedToLoadNotificationPreferences": "Failed to load notification preferences:",
+	"common.addToHomeScreenTo": "Add to Home Screen to enable notifications",
+	"common.onIosAndIpadosWeb":
+		"On iOS and iPadOS, web push notifications only work after Projektor is added to the Home Screen. Open the browser's Share menu, choose Add to Home Screen, then open Projektor from its icon and return to this page.",
+	"common.notificationsAreNotSupportedIn": "Notifications are not supported in this browser",
+	"common.thisBrowserDoesNotExpose":
+		"This browser does not expose Web Push, so notifications cannot be enabled here. The rest of the app keeps working as usual.",
+	"common.notificationsAreNotEnabledOnThisServer":
+		"Notifications are not enabled on this server",
+	"common.anAdministratorCanTurnThem":
+		"An administrator can turn them on by configuring VAPID keys for this deployment. Nothing else changes while they are off.",
+	"common.thisDevice": "This device",
+	"common.notificationsArePerWorkspaceSite":
+		"Notifications are per workspace site. Each workspace site has its own browser permission and subscription, so enable notifications separately on every workspace site where you want alerts.",
+	"common.notificationsAreBlockedInYour":
+		"Notifications are blocked in your browser settings for this site. Allow them in your browser, then reload this page to enable notifications.",
+	"common.notificationsArePausedOnThis": "Notifications are paused on this device.",
+	"common.notificationsAreEnabledOnThis": "Notifications are enabled on this device.",
+	"common.notificationsMustBeReEnabled":
+		"Notifications must be re-enabled on this device to use the server's current notification key.",
+	"common.notificationsAreOffOnThis": "Notifications are off on this device.",
+	"common.recentNotificationsCouldNotBe":
+		"Recent notifications could not be delivered. Resume notifications to re-enable delivery on this device.",
+	"common.notificationsShowOnlyAFixed":
+		"Notifications show only a fixed category message (\"You have a new assignment\" or \"You have a new reply\"). No issue title, project name, comment or address is shown.",
+	"common.resuming": "Resuming…",
+	"common.resumeNotifications": "Resume notifications",
+	"common.turningOff": "Turning off…",
+	"common.turnOffNotifications": "Turn off notifications",
+	"common.enabling": "Enabling…",
+	"common.reEnableNotifications": "Re-enable notifications",
+	"common.enableNotifications": "Enable notifications",
+	"common.projects": "Projects",
+	"common.chooseWhichProjectsInThis":
+		"Choose which projects in this workspace can send you notifications. These preferences are saved to your account and apply to every device where you enable notifications for this workspace.",
+	"common.youDoNotHaveAccess": "You do not have access to any projects yet.",
+	"common.notificationSubscriptionExpired":
+		"Your notification subscription expired. Enable notifications again to keep receiving them.",
+	"common.notificationSubscriptionNotConnected":
+		"This device's notification subscription is no longer connected to your account. Enable notifications again to resume.",
+	"common.couldNotVerifyNotificationSubscription":
+		"Could not verify this device's notification subscription: {error}",
+	"common.notificationPermissionNotGranted":
+		"Notification permission was not granted. Enable notifications when you are ready.",
+	"common.couldNotReadPushSubscriptionKeys":
+		"Could not read the browser's push subscription keys.",
 } as const;
 
 export type CommonKey = keyof typeof common;

@@ -97,24 +97,22 @@ function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string
 		setResult(null);
 		const trimmed = email.trim();
 		if (!trimmed) {
-			setError("Enter the email address of the person whose push notifications to revoke.");
+			setError(t("settings.enterTheEmailAddressOf"));
 			return;
 		}
 		if (!isValidAdminEmail(trimmed)) {
-			setError("Enter a valid email address.");
+			setError(t("settings.enterAValidEmailAddress"));
 			return;
 		}
 
 		const confirmed = await ask({
-			title: "Revoke push notifications",
-			confirmLabel: "Revoke",
+			title: t("settings.revokePushNotifications"),
+			confirmLabel: t("settings.tokens.revoke"),
 			tone: "danger",
 			message: (
 				<>
-					This deletes every browser push subscription for <strong>{trimmed}</strong> across all
-					workspaces in this deployment. Use it for permanent removal through Cloudflare Access or
-					your identity provider. The person can enable notifications again later. Workspace
-					memberships, API tokens and OAuth grants are not changed.
+					{t("settings.thisDeletesEveryBrowserPush")} <strong>{trimmed}</strong>{" "}
+					{t("settings.acrossAllWorkspacesInThis")}
 				</>
 			),
 		});
@@ -137,9 +135,9 @@ function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string
 			setEmail("");
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 403) {
-				setError("Only deployment admins can revoke push notifications.");
+				setError(t("settings.onlyDeploymentAdminsCanRevoke"));
 			} else if (err instanceof Error && /failed: 401$/.test(err.message)) {
-				setError("Your session has expired. Refresh this page and sign in again.");
+				setError(t("settings.yourSessionHasExpiredRefresh"));
 			} else {
 				setError(apiErrorMessage(err));
 			}
@@ -150,8 +148,13 @@ function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string
 
 	const resultText = result
 		? result.revokedDevices === 0
-			? `Revoked 0 push notification devices for ${result.email}: no devices were registered for that account.`
-			: `Revoked ${result.revokedDevices} push notification device${result.revokedDevices === 1 ? "" : "s"} for ${result.email}.`
+			? t("settings.revokePushNone", { email: result.email })
+			: result.revokedDevices === 1
+				? t("settings.revokePushOne", { email: result.email })
+				: t("settings.revokePushMany", {
+						email: result.email,
+						count: result.revokedDevices,
+					})
 		: null;
 
 	return (
@@ -159,19 +162,22 @@ function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string
 			data-testid="revoke-push-notifications"
 			class="mt-6 border border-border rounded-lg bg-surface p-4"
 		>
-			<h2 class="section-title m-0 mb-1">Revoke push notifications</h2>
+			<h2 class="section-title m-0 mb-1">{t("settings.revokePushNotifications")}</h2>
 			<p class="m-0 text-sm text-text-muted">
-				Deletes every browser push subscription for one email across all workspaces in this
-				deployment. Use this for permanent removal through Cloudflare Access or your identity
-				provider. It does not remove workspace memberships, API tokens or OAuth grants.
+				{t("settings.deletesEveryBrowserPushSubscription")}
 			</p>
 			<form class="mt-4" noValidate onSubmit={handleSubmit}>
-				<Field label="Account email" htmlFor={inputId} required error={error ?? undefined}>
+				<Field
+					label={t("settings.accountEmail")}
+					htmlFor={inputId}
+					required
+					error={error ?? undefined}
+				>
 					<Input
 						id={inputId}
 						type="email"
 						autoComplete="email"
-						placeholder="person@example.com"
+						placeholder={t("settings.personExampleCom")}
 						value={email}
 						disabled={busy}
 						onInput={(e) => {
@@ -181,7 +187,7 @@ function RevokePushNotificationsCard({ workspaceSlug }: { workspaceSlug?: string
 					/>
 				</Field>
 				<Button type="submit" variant="danger" disabled={busy}>
-					{busy ? "Revoking…" : "Revoke push notifications"}
+					{busy ? t("settings.revoking") : t("settings.revokePushNotifications")}
 				</Button>
 				{resultText && (
 					<p role="status" class="m-0 mt-3 text-sm text-text-base">

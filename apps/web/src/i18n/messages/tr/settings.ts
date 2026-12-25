@@ -308,4 +308,25 @@ export const settings = {
 		"{name} token'ı iptal edilsin mi? Onu kullanan her şey çalışmayı durdurur.",
 	"settings.tokens.revokeTitle": "Token iptal edilsin mi?",
 	"settings.tokens.scopeFullAccess": "Tam erişim (*)",
+	"settings.enterTheEmailAddressOf":
+		"Push bildirimleri iptal edilecek kişinin e-posta adresini girin.",
+	"settings.enterAValidEmailAddress": "Geçerli bir e-posta adresi girin.",
+	"settings.thisDeletesEveryBrowserPush":
+		"Bu işlem şu kişi için tüm tarayıcı push aboneliklerini siler:",
+	"settings.acrossAllWorkspacesInThis":
+		"bu dağıtımdaki tüm çalışma alanlarında. Kalıcı kaldırma için Cloudflare Access veya kimlik sağlayıcınız üzerinden kullanın. Kişi daha sonra bildirimleri yeniden etkinleştirebilir. Çalışma alanı üyelikleri, API token'ları ve OAuth yetkileri değişmez.",
+	"settings.onlyDeploymentAdminsCanRevoke":
+		"Push bildirimlerini yalnızca dağıtım yöneticileri iptal edebilir.",
+	"settings.yourSessionHasExpiredRefresh":
+		"Oturumunuzun süresi doldu. Bu sayfayı yenileyip yeniden giriş yapın.",
+	"settings.revokePushNotifications": "Push bildirimlerini iptal et",
+	"settings.deletesEveryBrowserPushSubscription":
+		"Bir e-posta için bu dağıtımdaki tüm çalışma alanlarındaki her tarayıcı push aboneliğini siler. Kalıcı kaldırma için Cloudflare Access veya kimlik sağlayıcınız üzerinden kullanın. Çalışma alanı üyeliklerini, API token'larını veya OAuth yetkilerini kaldırmaz.",
+	"settings.accountEmail": "Hesap e-postası",
+	"settings.personExampleCom": "kisi@ornek.com",
+	"settings.revoking": "İptal ediliyor…",
+	"settings.revokePushNone":
+		"{email} için 0 push bildirim cihazı iptal edildi: bu hesap için kayıtlı cihaz yoktu.",
+	"settings.revokePushOne": "{email} için 1 push bildirim cihazı iptal edildi.",
+	"settings.revokePushMany": "{email} için {count} push bildirim cihazı iptal edildi.",
 } satisfies Record<SettingsKey, string>;

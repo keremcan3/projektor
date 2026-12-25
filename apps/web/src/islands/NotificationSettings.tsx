@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { t } from "../i18n";
 import { ApiError, apiFetch } from "../utils/api-client";
 import { type FeatureConfig, getFeatureConfig } from "../utils/brand";
 import {
@@ -182,8 +183,7 @@ export default function NotificationSettings({
 					} else if (isPushSubscriptionExpired(existing)) {
 						cleanupOk = await unsubscribePushAndTrackCleanup(existing);
 						existing = null;
-						cleanupNotice =
-							"Your notification subscription expired. Enable notifications again to keep receiving them.";
+						cleanupNotice = t("common.notificationSubscriptionExpired");
 					} else {
 						try {
 							const check = await apiFetch<CheckResponse>(PUSH_SUBSCRIPTIONS_CHECK_PATH, {
@@ -207,14 +207,15 @@ export default function NotificationSettings({
 								// server has no record): never silently inherit it on an account switch.
 								cleanupOk = await unsubscribePushAndTrackCleanup(existing);
 								existing = null;
-								cleanupNotice =
-									"This device's notification subscription is no longer connected to your account. Enable notifications again to resume.";
+								cleanupNotice = t("common.notificationSubscriptionNotConnected");
 							}
 						} catch (err) {
 							// Fail closed: if we cannot verify ownership, stop this browser from
 							// delivering the previous account's pushes instead of merely hiding it.
 							if (existing) cleanupOk = await unsubscribePushAndTrackCleanup(existing);
-							cleanupNotice = `Could not verify this device's notification subscription: ${apiErrorMessage(err)}`;
+							cleanupNotice = t("common.couldNotVerifyNotificationSubscription", {
+								error: apiErrorMessage(err),
+							});
 							existing = null;
 						}
 					}
@@ -248,7 +249,7 @@ export default function NotificationSettings({
 
 	async function handleEnable() {
 		if (!feature?.webPush.enabled || !feature.webPush.publicKey) {
-			setError("Notifications are not enabled on this server.");
+			setError(t("common.notificationsAreNotEnabledOn"));
 			return;
 		}
 		setBusy("enable");
@@ -265,9 +266,7 @@ export default function NotificationSettings({
 				return;
 			}
 			if (currentPermission !== "granted") {
-				setNotice(
-					"Notification permission was not granted. Enable notifications when you are ready."
-				);
+				setNotice(t("common.notificationPermissionNotGranted"));
 				return;
 			}
 
@@ -313,7 +312,7 @@ export default function NotificationSettings({
 			}
 			active = existing ?? (await subscribeBrowserPush(feature.webPush.publicKey));
 			const body = pushSubscriptionBody(active);
-			if (!body) throw new Error("Could not read the browser's push subscription keys.");
+			if (!body) throw new Error(t("common.couldNotReadPushSubscriptionKeys"));
 			await apiFetch(PUSH_SUBSCRIPTIONS_PATH, {
 				method: "POST",
 				workspaceSlug,
@@ -401,17 +400,17 @@ export default function NotificationSettings({
 		}
 	}
 
-	if (loading) return <Loading text="Loading notification settings…" />;
+	if (loading) return <Loading text={t("common.loadingNotificationSettings")} />;
 
 	if (projectsUnavailable) {
 		return (
 			<div class="p-4 bg-surface border border-border rounded-md text-text-muted">
-				<strong>Signed-in people only.</strong> Notifications belong to your account, so the shared
-				read-only viewer cannot enable them.{" "}
+				<strong>{t("common.signedInPeopleOnly")}</strong>{" "}
+				{t("common.notificationsBelongToYourAccount")}{" "}
 				<a href="/auth/login" class="text-text-base">
-					Log in
+					{t("common.logIn")}
 				</a>{" "}
-				to manage notification settings.
+				{t("common.toManageNotificationSettings")}
 			</div>
 		);
 	}
@@ -422,7 +421,11 @@ export default function NotificationSettings({
 
 	return (
 		<div class="flex flex-col gap-6" data-testid="notification-settings">
-			{loadError && <FormError>Failed to load notification preferences: {loadError}</FormError>}
+			{loadError && (
+				<FormError>
+					{t("common.failedToLoadNotificationPreferences")} {loadError}
+				</FormError>
+			)}
 			{cleanupWarning && (
 				<p
 					role="status"
@@ -434,68 +437,57 @@ export default function NotificationSettings({
 
 			{support === "ios-needs-install" && (
 				<Card>
-					<h2 class="section-title m-0">Add to Home Screen to enable notifications</h2>
-					<p class="m-0 text-sm text-text-muted">
-						On iOS and iPadOS, web push notifications only work after Projektor is added to the Home
-						Screen. Open the browser's Share menu, choose Add to Home Screen, then open Projektor
-						from its icon and return to this page.
-					</p>
+					<h2 class="section-title m-0">{t("common.addToHomeScreenTo")}</h2>
+					<p class="m-0 text-sm text-text-muted">{t("common.onIosAndIpadosWeb")}</p>
 				</Card>
 			)}
 
 			{support === "unsupported" && (
 				<Card>
-					<h2 class="section-title m-0">Notifications are not supported in this browser</h2>
-					<p class="m-0 text-sm text-text-muted">
-						This browser does not expose Web Push, so notifications cannot be enabled here. The rest
-						of the app keeps working as usual.
-					</p>
+					<h2 class="section-title m-0">{t("common.notificationsAreNotSupportedIn")}</h2>
+					<p class="m-0 text-sm text-text-muted">{t("common.thisBrowserDoesNotExpose")}</p>
 				</Card>
 			)}
 
 			{featureUnavailable && (
 				<Card>
-					<h2 class="section-title m-0">Notifications are not enabled on this server</h2>
+					<h2 class="section-title m-0">
+						{t("common.notificationsAreNotEnabledOnThisServer")}
+					</h2>
 					<p class="m-0 text-sm text-text-muted">
-						An administrator can turn them on by configuring VAPID keys for this deployment. Nothing
-						else changes while they are off.
+						{t("common.anAdministratorCanTurnThem")}
 					</p>
 				</Card>
 			)}
 
 			{supported && !featureUnavailable && (
 				<Card>
-					<h2 class="section-title m-0">This device</h2>
+					<h2 class="section-title m-0">{t("common.thisDevice")}</h2>
 					<p class="m-0 text-sm text-text-muted">
-						Notifications are per workspace site. Each workspace site has its own browser permission
-						and subscription, so enable notifications separately on every workspace site where you
-						want alerts.
+						{t("common.notificationsArePerWorkspaceSite")}
 					</p>
 					{permissionDenied ? (
 						<p class="m-0 text-sm text-text-muted">
-							Notifications are blocked in your browser settings for this site. Allow them in your
-							browser, then reload this page to enable notifications.
+							{t("common.notificationsAreBlockedInYour")}
 						</p>
 					) : (
 						<>
 							<p class="m-0 text-sm text-text-base">
 								{subscribed
 									? deliveryPaused
-										? "Notifications are paused on this device."
-										: "Notifications are enabled on this device."
+										? t("common.notificationsArePausedOnThis")
+										: t("common.notificationsAreEnabledOnThis")
 									: keyMismatch
-										? "Notifications must be re-enabled on this device to use the server's current notification key."
-										: "Notifications are off on this device."}
+										? t("common.notificationsMustBeReEnabled")
+										: t("common.notificationsAreOffOnThis")}
 							</p>
 							{subscribed && deliveryPaused && (
 								<p class="m-0 text-sm text-text-muted">
-									Recent notifications could not be delivered. Resume notifications to re-enable
-									delivery on this device.
+									{t("common.recentNotificationsCouldNotBe")}
 								</p>
 							)}
 							<p class="m-0 text-sm text-text-muted">
-								Notifications show only a fixed category message ("You have a new assignment" or
-								"You have a new reply"). No issue title, project name, comment or address is shown.
+								{t("common.notificationsShowOnlyAFixed")}
 							</p>
 							<div class="flex flex-wrap items-center gap-2">
 								{subscribed && deliveryPaused && (
@@ -504,7 +496,9 @@ export default function NotificationSettings({
 										disabled={busy !== null}
 										onClick={() => void handleEnable()}
 									>
-										{busy === "enable" ? "Resuming…" : "Resume notifications"}
+										{busy === "enable"
+											? t("common.resuming")
+											: t("common.resumeNotifications")}
 									</Button>
 								)}
 								{subscribed ? (
@@ -513,7 +507,9 @@ export default function NotificationSettings({
 										disabled={busy !== null}
 										onClick={() => void handleDisable()}
 									>
-										{busy === "disable" ? "Turning off…" : "Turn off notifications"}
+										{busy === "disable"
+											? t("common.turningOff")
+											: t("common.turnOffNotifications")}
 									</Button>
 								) : (
 									<Button
@@ -522,10 +518,10 @@ export default function NotificationSettings({
 										onClick={() => void handleEnable()}
 									>
 										{busy === "enable"
-											? "Enabling…"
+											? t("common.enabling")
 											: keyMismatch
-												? "Re-enable notifications"
-												: "Enable notifications"}
+												? t("common.reEnableNotifications")
+												: t("common.enableNotifications")}
 									</Button>
 								)}
 							</div>
@@ -544,15 +540,13 @@ export default function NotificationSettings({
 			{supported && !featureUnavailable && !loadError && (
 				<section aria-labelledby="notification-projects-heading">
 					<h2 id="notification-projects-heading" class="section-title mt-0 mb-1">
-						Projects
+						{t("common.projects")}
 					</h2>
 					<p class="m-0 mb-3 text-sm text-text-muted">
-						Choose which projects in this workspace can send you notifications. These preferences
-						are saved to your account and apply to every device where you enable notifications for
-						this workspace.
+						{t("common.chooseWhichProjectsInThis")}
 					</p>
 					{projects.length === 0 ? (
-						<p class="m-0 text-sm text-text-muted">You do not have access to any projects yet.</p>
+						<p class="m-0 text-sm text-text-muted">{t("common.youDoNotHaveAccess")}</p>
 					) : (
 						<ul class="m-0 list-none p-0">
 							{projects.map((project) => (

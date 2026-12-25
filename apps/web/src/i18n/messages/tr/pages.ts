@@ -49,4 +49,8 @@ export const pages = {
 	"pages.tabs.wiki": "Wiki",
 	"pages.wiki.title": "Wiki — {brand}",
 	"pages.wikiTitle": "{title} — {brand} Wiki",
+	"pages.notifications.heading": "Bildirimler",
+	"pages.notifications.title": "Bildirimler — {brand}",
+	"pages.notifications.description":
+		"Birisi size iş atadığında veya katıldığınız bir işe yanıt verdiğinde tarayıcı bildirimi alın. Bildirimler, bir cihazda etkinleştirene kadar kapalı kalır.",
 } satisfies Record<PagesKey, string>;

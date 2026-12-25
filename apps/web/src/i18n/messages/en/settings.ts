@@ -301,6 +301,26 @@ export const settings = {
 	"settings.tokens.revokeConfirm": "Revoke “{name}”? Anything using it stops working.",
 	"settings.tokens.revokeTitle": "Revoke token?",
 	"settings.tokens.scopeFullAccess": "Full access (*)",
+	"settings.enterTheEmailAddressOf":
+		"Enter the email address of the person whose push notifications to revoke.",
+	"settings.enterAValidEmailAddress": "Enter a valid email address.",
+	"settings.thisDeletesEveryBrowserPush": "This deletes every browser push subscription for",
+	"settings.acrossAllWorkspacesInThis":
+		"across all workspaces in this deployment. Use it for permanent removal through Cloudflare Access or your identity provider. The person can enable notifications again later. Workspace memberships, API tokens and OAuth grants are not changed.",
+	"settings.onlyDeploymentAdminsCanRevoke":
+		"Only deployment admins can revoke push notifications.",
+	"settings.yourSessionHasExpiredRefresh":
+		"Your session has expired. Refresh this page and sign in again.",
+	"settings.revokePushNotifications": "Revoke push notifications",
+	"settings.deletesEveryBrowserPushSubscription":
+		"Deletes every browser push subscription for one email across all workspaces in this deployment. Use this for permanent removal through Cloudflare Access or your identity provider. It does not remove workspace memberships, API tokens or OAuth grants.",
+	"settings.accountEmail": "Account email",
+	"settings.personExampleCom": "person@example.com",
+	"settings.revoking": "Revoking…",
+	"settings.revokePushNone":
+		"Revoked 0 push notification devices for {email}: no devices were registered for that account.",
+	"settings.revokePushOne": "Revoked 1 push notification device for {email}.",
+	"settings.revokePushMany": "Revoked {count} push notification devices for {email}.",
 } as const;
 
 export type SettingsKey = keyof typeof settings;

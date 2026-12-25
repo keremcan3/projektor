@@ -5,11 +5,11 @@ import NotificationSettings from '../../islands/NotificationSettings';
 
 const workspaceSlug = import.meta.env.PUBLIC_WORKSPACE_SLUG as string | undefined;
 ---
-<Base title="Notifications — Projektor">
+<Base titleKey="pages.notifications.title">
   <div class="page-container">
     <PageHeader
-      title="Notifications"
-      description="Get a browser notification when someone assigns you an issue or replies to one you are part of. Notifications stay off until you enable them on a device."
+      titleKey="pages.notifications.heading"
+      descriptionKey="pages.notifications.description"
     />
     <NotificationSettings client:load workspaceSlug={workspaceSlug} />
   </div>

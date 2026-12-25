@@ -1460,15 +1460,14 @@ export default function IssueDetail({
 					class="mb-4 px-[0.875rem] py-2 bg-warning-bg border border-warning-border rounded-md text-sm text-text-base flex items-center gap-2 flex-wrap"
 				>
 					<span class="flex-1 min-w-0">
-						This issue was updated while you were editing. Your unsaved changes are kept — review
-						them before saving.
+						{t("issueDetail.thisIssueWasUpdatedWhile")}
 					</span>
 					<button
 						type="button"
 						onClick={() => setLiveConflict(false)}
 						class="underline bg-transparent border-0 p-0 text-inherit cursor-pointer font-[inherit]"
 					>
-						Dismiss
+						{t("issueDetail.dismiss")}
 					</button>
 				</div>
 			)}

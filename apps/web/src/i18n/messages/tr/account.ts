@@ -16,6 +16,7 @@ export const account = {
 	"account.logOut": "Çıkış yap",
 	"account.login": "Giriş yap",
 	"account.menu": "Hesap",
+	"account.notifications": "Bildirimler",
 	"account.refreshSession": "Oturumu yenile",
 	"account.sidebar": "Kenar çubuğu",
 	"account.sidebar.collapsed": "Dar",

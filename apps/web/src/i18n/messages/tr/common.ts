@@ -137,4 +137,57 @@ export const common = {
 	"common.workspaceSlugInvalid": "2–50 küçük harf, rakam veya tire kullanın.",
 	"common.workspaceSlugRequired": "Çalışma alanı kısa adını girin.",
 	"common.yourNote": "Notunuz:",
+	"common.notificationsAreNotEnabledOn": "Bu sunucuda bildirimler etkin değil.",
+	"common.loadingNotificationSettings": "Bildirim ayarları yükleniyor…",
+	"common.signedInPeopleOnly": "Yalnızca oturum açmış kişiler.",
+	"common.notificationsBelongToYourAccount":
+		"Bildirimler hesabınıza aittir; bu yüzden paylaşılan salt okunur görüntüleyici bunları etkinleştiremez.",
+	"common.logIn": "Giriş yap",
+	"common.toManageNotificationSettings": "bildirim ayarlarını yönetmek için.",
+	"common.failedToLoadNotificationPreferences": "Bildirim tercihleri yüklenemedi:",
+	"common.addToHomeScreenTo": "Bildirimleri etkinleştirmek için Ana Ekrana Ekle",
+	"common.onIosAndIpadosWeb":
+		"iOS ve iPadOS'ta web push bildirimleri yalnızca Projektor Ana Ekrana eklendikten sonra çalışır. Tarayıcının Paylaş menüsünü açın, Ana Ekrana Ekle'yi seçin, ardından Projektor'u simgesinden açıp bu sayfaya dönün.",
+	"common.notificationsAreNotSupportedIn": "Bu tarayıcıda bildirimler desteklenmiyor",
+	"common.thisBrowserDoesNotExpose":
+		"Bu tarayıcı Web Push'u desteklemiyor, bu nedenle burada bildirimler etkinleştirilemez. Uygulamanın geri kalanı her zamanki gibi çalışmaya devam eder.",
+	"common.notificationsAreNotEnabledOnThisServer":
+		"Bu sunucuda bildirimler etkin değil",
+	"common.anAdministratorCanTurnThem":
+		"Bir yönetici bu dağıtım için VAPID anahtarlarını yapılandırarak bunları açabilir. Kapalıyken başka hiçbir şey değişmez.",
+	"common.thisDevice": "Bu cihaz",
+	"common.notificationsArePerWorkspaceSite":
+		"Bildirimler çalışma alanı sitesi başınadır. Her çalışma alanı sitesinin kendi tarayıcı izni ve aboneliği vardır, bu yüzden uyarı almak istediğiniz her çalışma alanı sitesinde bildirimleri ayrı ayrı etkinleştirin.",
+	"common.notificationsAreBlockedInYour":
+		"Bu site için tarayıcı ayarlarınızda bildirimler engellenmiş. Tarayıcınızda bunlara izin verin, ardından bildirimleri etkinleştirmek için bu sayfayı yeniden yükleyin.",
+	"common.notificationsArePausedOnThis": "Bu cihazda bildirimler duraklatıldı.",
+	"common.notificationsAreEnabledOnThis": "Bu cihazda bildirimler etkin.",
+	"common.notificationsMustBeReEnabled":
+		"Sunucunun geçerli bildirim anahtarını kullanmak için bu cihazda bildirimlerin yeniden etkinleştirilmesi gerekir.",
+	"common.notificationsAreOffOnThis": "Bu cihazda bildirimler kapalı.",
+	"common.recentNotificationsCouldNotBe":
+		"Son bildirimler iletilemedi. Bu cihazda teslimi yeniden etkinleştirmek için bildirimleri sürdürün.",
+	"common.notificationsShowOnlyAFixed":
+		"Bildirimler yalnızca sabit bir kategori mesajı gösterir (\"Yeni bir atama aldınız\" veya \"Yeni bir yanıt aldınız\"). İş başlığı, proje adı, yorum veya adres gösterilmez.",
+	"common.resuming": "Sürdürülüyor…",
+	"common.resumeNotifications": "Bildirimleri sürdür",
+	"common.turningOff": "Kapatılıyor…",
+	"common.turnOffNotifications": "Bildirimleri kapat",
+	"common.enabling": "Etkinleştiriliyor…",
+	"common.reEnableNotifications": "Bildirimleri yeniden etkinleştir",
+	"common.enableNotifications": "Bildirimleri etkinleştir",
+	"common.projects": "Projeler",
+	"common.chooseWhichProjectsInThis":
+		"Bu çalışma alanında hangi projelerin size bildirim gönderebileceğini seçin. Bu tercihler hesabınıza kaydedilir ve bu çalışma alanı için bildirimleri etkinleştirdiğiniz her cihazda geçerli olur.",
+	"common.youDoNotHaveAccess": "Henüz erişebileceğiniz bir proje yok.",
+	"common.notificationSubscriptionExpired":
+		"Bildirim aboneliğinizin süresi doldu. Bildirim almaya devam etmek için bildirimleri yeniden etkinleştirin.",
+	"common.notificationSubscriptionNotConnected":
+		"Bu cihazın bildirim aboneliği artık hesabınıza bağlı değil. Devam etmek için bildirimleri yeniden etkinleştirin.",
+	"common.couldNotVerifyNotificationSubscription":
+		"Bu cihazın bildirim aboneliği doğrulanamadı: {error}",
+	"common.notificationPermissionNotGranted":
+		"Bildirim izni verilmedi. Hazır olduğunuzda bildirimleri etkinleştirin.",
+	"common.couldNotReadPushSubscriptionKeys":
+		"Tarayıcının push abonelik anahtarları okunamadı.",
 } satisfies Record<CommonKey, string>;

@@ -90,6 +90,11 @@ export const issueDetail = {
 	"issueDetail.urlLabelPlaceholder": "Label (optional)",
 	"issueDetail.urlPlaceholder": "https://example.com/…",
 	"issueDetail.wikiPageUnavailable": "Wiki page unavailable",
+	"issueDetail.backToIssues": "Back to issues",
+	"issueDetail.deleted": "This issue was deleted or is no longer available.",
+	"issueDetail.dismiss": "Dismiss",
+	"issueDetail.thisIssueWasUpdatedWhile":
+		"This issue was updated while you were editing. Your unsaved changes are kept — review them before saving.",
 } as const;
 
 export type IssueDetailKey = keyof typeof issueDetail;
