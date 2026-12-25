@@ -14,3 +14,14 @@ BOOTSTRAP_SECRET=localdev
 # Optional: disable only MCP subscriptions while keeping resources, MCP tools and browser
 # realtime working. Unset (or true) leaves subscriptions enabled.
 # MCP_SUBSCRIPTIONS_ENABLED=false
+
+# RFC #613: optional browser Web Push (VAPID). Leave these unset to keep the feature
+# off (GET /api/config/brand reports webPush.enabled=false and the settings UI hides it).
+# Set all three to enable delivery:
+#   WEB_PUSH_PUBLIC_KEY  base64url 65-byte uncompressed P-256 public key
+#   WEB_PUSH_PRIVATE_KEY base64url 32-byte private scalar (Worker secret in production)
+#   WEB_PUSH_SUBJECT     mailto: or https: contact URI for the push service operator
+# Rotating the key pair invalidates every existing browser subscription.
+# WEB_PUSH_PUBLIC_KEY=
+# WEB_PUSH_PRIVATE_KEY=
+# WEB_PUSH_SUBJECT=mailto:you@example.com

@@ -71,6 +71,7 @@ import {
 } from "./issue-ref";
 import { buildIssueTagStatements, foldTagName, loadTagsByIssue, type TagRef } from "./project-tags";
 import { resolveProjectIdParam, resolveVisibleProjectIdParam } from "./projects";
+import { notifyIssueAssignment, notifyIssueReply } from "./push";
 import {
 	healUnrankedIssues,
 	isRankRace,
@@ -1723,6 +1724,12 @@ async function prepareCreateIssue(
 				data: { id: cid, issueId: id, authorId: ctx.userId },
 			});
 		}
+		// RFC #613: assignees added while creating the issue get an assignment notice.
+		// A comment attached to a new issue is covered by that notice, so it does not
+		// separately fan out a reply push.
+		if (assigneeIds && assigneeIds.length > 0) {
+			await notifyIssueAssignment(ctx, { projectId, issueId: id, assigneeIds });
+		}
 
 		let followUp: { id: string; ref: string } | undefined;
 		let followUpError: string | undefined;
@@ -2729,6 +2736,34 @@ export async function updateIssue(ctx: ServiceCtx, rawId: string, raw: unknown) 
 		projectId: existing.projectId ?? undefined,
 		data: { id, updates },
 	});
+
+	// RFC #613: only assignees who did not already have the issue get an assignment
+	// notice (the actor is excluded inside the trigger). New comments — including a
+	// completion-report comment — notify the other participants. Newly added assignees
+	// are explicitly excluded from the reply fan-out so one mutation sends them only the
+	// assignment push, never both kinds (coalescing is a second line of defence).
+	const addedAssigneeIds =
+		resolvedAssigneeIds !== undefined && currentAssigneeIds !== undefined
+			? resolvedAssigneeIds.filter((uid) => !currentAssigneeIds.includes(uid))
+			: [];
+	if (addedAssigneeIds.length > 0) {
+		await notifyIssueAssignment(ctx, {
+			projectId: existing.projectId,
+			issueId: id,
+			assigneeIds: addedAssigneeIds,
+		});
+	}
+	if (
+		userCommentId !== undefined ||
+		((recordCompletionReport || reviseCompletionReport) && Boolean(data.completionReport))
+	) {
+		await notifyIssueReply(ctx, {
+			projectId: existing.projectId,
+			issueId: id,
+			actorId: ctx.userId,
+			excludeUserIds: addedAssigneeIds,
+		});
+	}
 
 	// PROJ-961: a done-transition that reports a remainder spawns the follow-up.
 	const remainder = data.completionReport?.remainder;

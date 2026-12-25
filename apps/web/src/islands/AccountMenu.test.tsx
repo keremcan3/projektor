@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PUSH_CLEANUP_GUIDANCE, PUSH_CLEANUP_PENDING_KEY } from "../utils/push";
 import { AccountMenu } from "./AccountMenu";
 
 function stubMeFetch(outcome: { ok: true; name: string; email: string } | { ok: false }) {
@@ -375,5 +376,280 @@ describe("AccountMenu — first-sign-in display name prompt and profile editing"
 		expect(
 			await screen.findByText("Display name must contain at least one visible character")
 		).toBeTruthy();
+	});
+});
+
+describe("AccountMenu — notifications link and push cleanup on logout/account switch", () => {
+	const originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+	let locationStub: { assign: ReturnType<typeof vi.fn>; restore: () => void } | null = null;
+
+	function makePushSubscription(expirationTime: number | null = null) {
+		const endpoint = "https://push.example/sub/1";
+		return {
+			endpoint,
+			expirationTime,
+			toJSON: () => ({
+				endpoint,
+				expirationTime,
+				keys: { p256dh: "p256dh-key", auth: "auth-key" },
+			}),
+			unsubscribe: vi.fn().mockResolvedValue(true),
+		};
+	}
+
+	function installPushBrowser(existing: ReturnType<typeof makePushSubscription>) {
+		const pushManager = {
+			getSubscription: vi.fn().mockResolvedValue(existing),
+			subscribe: vi.fn(),
+		};
+		const registration = { pushManager };
+		Object.defineProperty(navigator, "serviceWorker", {
+			configurable: true,
+			value: {
+				ready: Promise.resolve(registration),
+				getRegistration: vi.fn().mockResolvedValue(registration),
+			},
+		});
+		vi.stubGlobal("PushManager", function PushManager() {});
+		vi.stubGlobal(
+			"Notification",
+			Object.assign(function Notification() {}, {
+				permission: "granted",
+				requestPermission: vi.fn(),
+			})
+		);
+	}
+
+	function stubMenuFetch(
+		options: { checkOwned?: boolean; checkFails?: boolean; removeFails?: boolean } = {}
+	) {
+		const fetchMock = vi.fn().mockImplementation((url: unknown, init?: RequestInit) => {
+			const target = String(url);
+			const method = init?.method ?? "GET";
+			if (target.includes("/auth/me")) {
+				return Promise.resolve({
+					ok: true,
+					json: () =>
+						Promise.resolve({
+							user: { id: "u1", email: "jane@example.com", name: "Jane Doe" },
+							needsDisplayName: false,
+						}),
+				});
+			}
+			if (method === "POST" && target === "/api/push/subscriptions/check") {
+				if (options.checkFails) {
+					return Promise.resolve({
+						ok: false,
+						status: 500,
+						json: () => Promise.resolve({ error: "boom" }),
+					});
+				}
+				return Promise.resolve({
+					ok: true,
+					json: () => Promise.resolve({ owned: options.checkOwned ?? false }),
+				});
+			}
+			if (method === "POST" && target === "/api/push/subscriptions/remove") {
+				if (options.removeFails) {
+					return Promise.resolve({
+						ok: false,
+						status: 500,
+						json: () => Promise.resolve({ error: "boom" }),
+					});
+				}
+				return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+			}
+			return Promise.reject(new Error(`unexpected fetch: ${method} ${target}`));
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		return fetchMock;
+	}
+
+	function stubLocationForLogout() {
+		const real = window.location;
+		const assign = vi.fn();
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: {
+				pathname: real.pathname,
+				search: real.search,
+				hash: "",
+				origin: real.origin,
+				host: real.host,
+				hostname: real.hostname,
+				href: real.href,
+				assign,
+			},
+		});
+		locationStub = {
+			assign,
+			restore: () => {
+				Object.defineProperty(window, "location", { configurable: true, value: real });
+			},
+		};
+		return locationStub;
+	}
+
+	afterEach(() => {
+		locationStub?.restore();
+		locationStub = null;
+		localStorage.removeItem(PUSH_CLEANUP_PENDING_KEY);
+		if (originalServiceWorker) {
+			Object.defineProperty(navigator, "serviceWorker", originalServiceWorker);
+		} else {
+			delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+		}
+	});
+
+	beforeEach(() => {
+		localStorage.removeItem(PUSH_CLEANUP_PENDING_KEY);
+	});
+
+	it("links to notification settings from the account menu", async () => {
+		stubMeFetch({ ok: true, name: "Jane Doe", email: "jane@example.com" });
+		render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		const link = screen.getByRole("menuitem", { name: "Notifications" });
+		expect(link.getAttribute("href")).toBe("/settings/notifications");
+	});
+
+	it("removes the device subscription and unsubscribes before navigating to logout", async () => {
+		const location = stubLocationForLogout();
+		const existing = makePushSubscription();
+		installPushBrowser(existing);
+		const fetchMock = stubMenuFetch({ checkOwned: true });
+
+		render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
+
+		await vi.waitFor(() => expect(location.assign).toHaveBeenCalledWith("/cdn-cgi/access/logout"));
+		expect(existing.unsubscribe).toHaveBeenCalled();
+		const removeCall = fetchMock.mock.calls.find(
+			(call) =>
+				String(call[0]) === "/api/push/subscriptions/remove" &&
+				(call[1] as RequestInit | undefined)?.method === "POST"
+		);
+		expect(removeCall).toBeTruthy();
+		expect(JSON.parse(String((removeCall?.[1] as RequestInit | undefined)?.body))).toEqual({
+			endpoint: existing.endpoint,
+		});
+	});
+
+	it("still navigates to logout when the server cleanup fails", async () => {
+		const location = stubLocationForLogout();
+		const existing = makePushSubscription();
+		installPushBrowser(existing);
+		stubMenuFetch({ checkOwned: true, removeFails: true });
+
+		render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
+
+		await vi.waitFor(() => expect(location.assign).toHaveBeenCalledWith("/cdn-cgi/access/logout"));
+		expect(existing.unsubscribe).toHaveBeenCalled();
+	});
+
+	it("unsubscribes a browser subscription the signed-in account does not own (account switch)", async () => {
+		const existing = makePushSubscription();
+		installPushBrowser(existing);
+		const fetchMock = stubMenuFetch({ checkOwned: false });
+
+		render(<AccountMenu />);
+		await screen.findByRole("button", { name: /Jane Doe/ });
+		await vi.waitFor(() => expect(existing.unsubscribe).toHaveBeenCalledTimes(1));
+		expect(
+			fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/check")
+		).toBe(true);
+		expect(
+			fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/remove")
+		).toBe(false);
+	});
+
+	it("keeps an owned browser subscription on mount", async () => {
+		const existing = makePushSubscription();
+		installPushBrowser(existing);
+		const fetchMock = stubMenuFetch({ checkOwned: true });
+
+		render(<AccountMenu />);
+		await screen.findByRole("button", { name: /Jane Doe/ });
+		await vi.waitFor(() =>
+			expect(
+				fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/check")
+			).toBe(true)
+		);
+		expect(existing.unsubscribe).not.toHaveBeenCalled();
+	});
+
+	it("fails closed and unsubscribes when the ownership check errors", async () => {
+		const existing = makePushSubscription();
+		installPushBrowser(existing);
+		const fetchMock = stubMenuFetch({ checkFails: true });
+
+		render(<AccountMenu />);
+		await screen.findByRole("button", { name: /Jane Doe/ });
+		await vi.waitFor(() => expect(existing.unsubscribe).toHaveBeenCalledTimes(1));
+		expect(
+			fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/check")
+		).toBe(true);
+		expect(
+			fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/remove")
+		).toBe(false);
+	});
+
+	it("unsubscribes an expired browser subscription without asking the server", async () => {
+		const existing = makePushSubscription(Date.now() - 60_000);
+		installPushBrowser(existing);
+		const fetchMock = stubMenuFetch({ checkOwned: true });
+
+		render(<AccountMenu />);
+		await screen.findByRole("button", { name: /Jane Doe/ });
+		await vi.waitFor(() => expect(existing.unsubscribe).toHaveBeenCalledTimes(1));
+		expect(
+			fetchMock.mock.calls.some((call) => String(call[0]) === "/api/push/subscriptions/check")
+		).toBe(false);
+	});
+
+	it("persists a safe cleanup marker when logout cleanup fails and retries on the next load", async () => {
+		const location = stubLocationForLogout();
+		const existing = makePushSubscription();
+		existing.unsubscribe.mockRejectedValue(new Error("push service unavailable"));
+		installPushBrowser(existing);
+		stubMenuFetch({ checkOwned: true, removeFails: true });
+
+		const first = render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Log out" }));
+
+		await vi.waitFor(() => expect(location.assign).toHaveBeenCalledWith("/cdn-cgi/access/logout"));
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBe("1");
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).not.toContain(existing.endpoint);
+		first.unmount();
+
+		existing.unsubscribe.mockResolvedValue(true);
+		render(<AccountMenu />);
+
+		await vi.waitFor(() => expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBeNull());
+		expect(existing.unsubscribe).toHaveBeenCalledTimes(2);
+	});
+
+	it("shows guidance when account-switch cleanup cannot unsubscribe, then recovers on reconnect", async () => {
+		const existing = makePushSubscription();
+		existing.unsubscribe.mockResolvedValue(false);
+		installPushBrowser(existing);
+		stubMenuFetch({ checkOwned: false });
+
+		render(<AccountMenu />);
+		fireEvent.click(await screen.findByRole("button", { name: /Jane Doe/ }));
+		await vi.waitFor(() => expect(existing.unsubscribe).toHaveBeenCalled());
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBe("1");
+		expect(await screen.findByText(PUSH_CLEANUP_GUIDANCE)).toBeTruthy();
+
+		existing.unsubscribe.mockResolvedValue(true);
+		fireEvent(window, new Event("online"));
+
+		await vi.waitFor(() => expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBeNull());
+		await vi.waitFor(() => expect(screen.queryByText(PUSH_CLEANUP_GUIDANCE)).toBeNull());
 	});
 });

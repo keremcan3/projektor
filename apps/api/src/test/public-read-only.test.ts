@@ -46,6 +46,16 @@ const HAND_WRITTEN_WRITES = [
 	"POST /api/projects/:id/feedback/bulk-convert-to-issue",
 	"POST /api/projects/:id/feedback/bulk-mark-reviewed",
 	"POST /api/wiki/:slug/share",
+	// RFC #613: browser Web Push management is a human-session action. The anonymous
+	// PUBLIC_READ_ONLY viewer is refused before these routes run (authMiddleware), and
+	// the routes/services repeat the interactive-human guard.
+	"POST /api/push/subscriptions",
+	"POST /api/push/subscriptions/remove",
+	"POST /api/push/subscriptions/check",
+	"PUT /api/push/preferences/:projectId",
+	// Deployment-admin push offboarding is also a human-session write; the anonymous
+	// viewer is refused before the route runs.
+	"POST /api/admin/push/revoke",
 	"POST /api/workspaces/:slug/brand/logo",
 	"POST /api/workspaces/:slug/tokens",
 ];

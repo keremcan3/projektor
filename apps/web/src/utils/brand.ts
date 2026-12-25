@@ -6,6 +6,12 @@ export interface BrandConfig {
 	accent: string | null;
 	onAccent: string | null;
 	logoUrl: string | null;
+	features?: FeatureConfig;
+}
+
+export interface FeatureConfig {
+	realtime: { enabled: boolean };
+	webPush: { enabled: boolean; publicKey: string | null };
 }
 
 export interface WorkspaceBrandDto {
@@ -19,6 +25,10 @@ export interface WorkspaceBrandDto {
 
 const DEFAULT_NAME = "Projektor";
 const DEFAULT_MARK = "P";
+const DEFAULT_FEATURE_CONFIG: FeatureConfig = {
+	realtime: { enabled: false },
+	webPush: { enabled: false, publicKey: null },
+};
 
 function firstChar(value: string): string {
 	return [...value][0] ?? "";
@@ -36,6 +46,7 @@ function layerWorkspaceBrand(base: BrandConfig, ws: WorkspaceBrandDto): BrandCon
 		accent: ws.accent ?? base.accent,
 		onAccent: ws.onAccent ?? base.onAccent,
 		logoUrl: ws.logoUrl ?? base.logoUrl,
+		features: base.features,
 	};
 }
 
@@ -43,6 +54,38 @@ let cached: BrandConfig | null = null;
 let applied: BrandConfig | null = null;
 
 export const BRAND_APPLIED_EVENT = "projektor:brand-applied";
+
+let inFlight: Promise<BrandConfig | null> | null = null;
+
+function normalizeFeatureConfig(value: unknown): FeatureConfig {
+	const source =
+		typeof value === "object" && value !== null
+			? (value as {
+					realtime?: unknown;
+					webPush?: unknown;
+				})
+			: null;
+	const realtimeSource =
+		typeof source?.realtime === "object" && source.realtime !== null
+			? (source.realtime as { enabled?: unknown })
+			: null;
+	const webPushSource =
+		typeof source?.webPush === "object" && source.webPush !== null
+			? (source.webPush as { enabled?: unknown; publicKey?: unknown })
+			: null;
+	const publicKey =
+		typeof webPushSource?.publicKey === "string" && webPushSource.publicKey.trim()
+			? webPushSource.publicKey
+			: null;
+	const webPushEnabled = webPushSource?.enabled === true && publicKey !== null;
+	return {
+		realtime: { enabled: realtimeSource?.enabled === true },
+		webPush: {
+			enabled: webPushEnabled,
+			publicKey: webPushEnabled ? publicKey : null,
+		},
+	};
+}
 
 export function getBrandName(): string {
 	const current = applied ?? cached;
@@ -130,31 +173,55 @@ export async function applyShareBrand(
 	applyBrandToDocument(layerWorkspaceBrand(brand, wsBrand));
 }
 
-export async function applyBrand(fetchImpl: typeof fetch = fetch): Promise<void> {
+async function loadBrand(fetchImpl: typeof fetch = fetch): Promise<BrandConfig | null> {
 	if (cached) {
-		applyBrandToDocument(cached);
-		return;
+		return cached;
 	}
-	let brand: BrandConfig;
-	try {
-		const res = await fetchImpl("/api/config/brand");
-		if (!res.ok) return;
-		brand = (await res.json()) as BrandConfig;
-	} catch {
-		return;
-	}
+	if (!inFlight) {
+		inFlight = (async () => {
+			try {
+				let brand: BrandConfig;
+				try {
+					const res = await fetchImpl("/api/config/brand");
+					if (!res.ok) return null;
+					brand = (await res.json()) as BrandConfig;
+				} catch {
+					return null;
+				}
 
-	const workspaceSlug = resolveWorkspaceSlug();
-	if (workspaceSlug) {
-		try {
-			const wsRes = await fetchImpl(`/api/workspaces/${workspaceSlug}/brand`, {
-				credentials: "include",
-				headers: { "X-Workspace-Slug": workspaceSlug },
-			});
-			if (wsRes.ok) brand = layerWorkspaceBrand(brand, (await wsRes.json()) as WorkspaceBrandDto);
-		} catch {}
-	}
+				const workspaceSlug = resolveWorkspaceSlug();
+				if (workspaceSlug) {
+					try {
+						const wsRes = await fetchImpl(`/api/workspaces/${workspaceSlug}/brand`, {
+							credentials: "include",
+							headers: { "X-Workspace-Slug": workspaceSlug },
+						});
+						if (wsRes.ok) {
+							brand = layerWorkspaceBrand(brand, (await wsRes.json()) as WorkspaceBrandDto);
+						}
+					} catch {}
+				}
 
-	cached = brand;
-	applyBrandToDocument(brand);
+				cached = brand;
+				return brand;
+			} finally {
+				inFlight = null;
+			}
+		})();
+	}
+	return inFlight;
+}
+
+export async function applyBrand(fetchImpl: typeof fetch = fetch): Promise<void> {
+	const brand = await loadBrand(fetchImpl);
+	if (brand) applyBrandToDocument(brand);
+}
+
+/**
+ * Runtime capability flags, read from the same cached brand response so consumers do
+ * not introduce another page-load request. Missing or malformed fields fail closed.
+ */
+export async function getFeatureConfig(fetchImpl: typeof fetch = fetch): Promise<FeatureConfig> {
+	const brand = await loadBrand(fetchImpl);
+	return normalizeFeatureConfig(brand?.features ?? DEFAULT_FEATURE_CONFIG);
 }

@@ -122,6 +122,13 @@ DEFAULT_WORKSPACE_SLUG = "projektor"
 DEFAULT_WORKSPACE_NAME = "Projektor"
 AUTO_JOIN_ROLE = "viewer"
 
+# Optional browser Web Push (RFC #613): set the public key and a mailto:/https: contact
+# here and WEB_PUSH_PRIVATE_KEY as a Worker secret (see below). Leave them unset to keep
+# the feature off. Keep the same VAPID pair across deploys: rotating it invalidates every
+# existing browser subscription.
+# WEB_PUSH_PUBLIC_KEY = "REPLACE_WITH_BASE64URL_VAPID_PUBLIC_KEY"
+# WEB_PUSH_SUBJECT = "mailto:REPLACE_WITH_YOUR_EMAIL"
+
 # Off by default: resolve the workspace from the X-Workspace-Slug header only.
 # Set to "true" only if you've provisioned real workspace subdomains in DNS
 # (team.example.com -> slug "team") - otherwise the Host header's leading label
@@ -136,3 +143,6 @@ AUTO_JOIN_ROLE = "viewer"
 # JWT_SECRET - random string that signs the short-lived OAuth consent token. Sign-in
 # fails without it; pk_ API tokens do not depend on it. CI does NOT manage this; set it
 # once and it survives future deploys.
+#
+# Optional browser Web Push private key (feature off unless all WEB_PUSH_* are set):
+#   wrangler secret put WEB_PUSH_PRIVATE_KEY

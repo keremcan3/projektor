@@ -7,5 +7,6 @@ export * from "./file-claims";
 export * from "./groups";
 export * from "./issue-leases";
 export * from "./issues";
+export * from "./push";
 export * from "./sprints";
 export * from "./wiki";

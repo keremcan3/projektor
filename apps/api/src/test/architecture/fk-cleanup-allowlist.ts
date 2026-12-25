@@ -193,6 +193,22 @@ export const FK_CLEANUP_ALLOWLIST: Record<string, FkCleanupEntry> = {
 	"project_views -> workspaces (CASCADE)": {
 		cleanedBy: ["services/workspaces.ts#WORKSPACE_CLEANUP_SQL"],
 	},
+	"push_project_preferences -> projects (CASCADE)": {
+		cleanedBy: ["services/projects.ts#PROJECT_CLEANUP_SQL"],
+	},
+	"push_project_preferences -> users (CASCADE)": {
+		cleanedBy: ["services/workspaces.ts#removeMember"],
+	},
+	"push_project_preferences -> workspaces (CASCADE)": {
+		cleanedBy: ["services/workspaces.ts#WORKSPACE_CLEANUP_SQL"],
+	},
+	"push_subscriptions -> users (CASCADE)": {
+		guarded:
+			"users are never deleted: removeMember removes the workspace's devices (and any remaining ones when no membership is left); the session also removes its workspace device on logout",
+	},
+	"push_subscriptions -> workspaces (CASCADE)": {
+		cleanedBy: ["services/workspaces.ts#WORKSPACE_CLEANUP_SQL"],
+	},
 	"projects -> workspaces (CASCADE)": {
 		guarded: "deleteWorkspace refuses while the workspace has projects",
 	},

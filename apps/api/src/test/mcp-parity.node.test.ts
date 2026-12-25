@@ -99,6 +99,19 @@ const REST_ONLY: Record<string, string> = {
 		"cross-workspace summary for the browser's project switcher; MCP is scoped to one workspace per endpoint",
 	"projects.ts:recordProjectView":
 		"records that a person opened a project page (PROJ-1197); an agent call would reorder its user's list",
+	// RFC #613: browser Web Push is a person's device and preference, never an agent tool.
+	"push.ts:registerPushSubscription":
+		"browser-only Web Push device registration; an agent cannot register or own a browser push device",
+	"push.ts:removePushSubscription":
+		"browser-only Web Push device cleanup; the signed-in person removes their own device",
+	"push.ts:checkPushSubscription":
+		"browser-only Web Push ownership check for the signed-in person's device",
+	"push.ts:listPushPreferences":
+		"personal browser notification preferences for the signed-in person, not an agent tool",
+	"push.ts:setPushPreference":
+		"personal browser notification preference toggle for the signed-in person, not an agent tool",
+	"push.ts:revokePushSubscriptions":
+		"browser-only deployment-admin offboarding action; an agent cannot revoke a person's push devices",
 	"wiki-export.ts:exportWiki": "file download response, not a JSON operation",
 	"workspaces.ts:uploadWorkspaceLogo": "second half of the multipart logo-upload handshake",
 	"workspaces.ts:deleteWorkspaceLogo": "browser settings-UI action",

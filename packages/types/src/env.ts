@@ -76,6 +76,14 @@ export interface Env {
 	// `subscribe` capability. Resource reads, MCP tools and browser realtime (which uses
 	// WORKSPACE_HUB directly) are unaffected.
 	MCP_SUBSCRIPTIONS_ENABLED?: string;
+	// RFC #613: opt-in browser Web Push (VAPID). The feature stays off unless all three
+	// are set. Public/private keys are base64url: public is the 65-byte uncompressed
+	// P-256 point, private is the 32-byte scalar; subject is a mailto: or https: contact
+	// URI. The private key belongs in a Worker secret. Rotating the pair invalidates
+	// every existing browser subscription (they must subscribe again with the new key).
+	WEB_PUSH_PUBLIC_KEY?: string;
+	WEB_PUSH_PRIVATE_KEY?: string;
+	WEB_PUSH_SUBJECT?: string;
 	// PROJ-867: fixed-window rate-limit counters (apps/api/src/lib/rate-limiter-do.ts).
 	RATE_LIMITER?: DurableObjectNamespace<RateLimiterRpc>;
 	// Test-only (ignored in production): changes every limiter key so each test starts fresh.

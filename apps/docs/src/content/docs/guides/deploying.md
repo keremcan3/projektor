@@ -233,6 +233,12 @@ subscriptions while keeping browser realtime, set `MCP_SUBSCRIPTIONS_ENABLED = "
 under `[vars]`; resource reads, MCP tools and browser live updates continue and clients
 fall back to polling.
 
+The browser app connects to the same-origin `/api/realtime?workspace=<slug>` endpoint
+(a WebSocket handshake cannot send `X-Workspace-Slug`). A browser upgrade with a foreign
+`Origin` header is refused; if a separate browser dashboard should use the socket, list
+its origin in `CORS_ALLOWED_ORIGINS`. Non-browser clients that send no `Origin` can keep
+using `/api/workspaces/:slug/realtime` as before.
+
 ### 7a. Rate limiter (required)
 
 Request rate limits are counted in the `RateLimiter` Durable Object, one object per API
@@ -313,6 +319,92 @@ FROM projektor_mcp_usage
 WHERE timestamp > NOW() - INTERVAL '7' DAY
 GROUP BY tool ORDER BY calls DESC
 ```
+
+### 7c. Browser notifications (Web Push, optional)
+
+The web app's live project views use the `WorkspaceHub` above through the same-origin
+`/api/realtime?workspace=<slug>` endpoint and need no extra configuration. It can also
+offer opt-in browser notifications for assignments and replies. That feature needs a
+VAPID key pair and a contact subject; it stays off unless all three settings are valid.
+
+Generate a P-256 VAPID pair (base64url public key, base64url 32-byte private scalar):
+
+```bash
+node --input-type=module -e '
+const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+console.log("WEB_PUSH_PUBLIC_KEY=" + Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url"));
+console.log("WEB_PUSH_PRIVATE_KEY=" + (await crypto.subtle.exportKey("jwk", pair.privateKey)).d);
+'
+```
+
+Keep the public key and a `mailto:` (or `https:`) contact as runtime vars and the private
+key as a Worker secret:
+
+```toml
+[vars]
+WEB_PUSH_PUBLIC_KEY = "REPLACE_WITH_BASE64URL_VAPID_PUBLIC_KEY"
+WEB_PUSH_SUBJECT = "mailto:REPLACE_WITH_YOUR_EMAIL"
+```
+
+```bash
+wrangler secret put WEB_PUSH_PRIVATE_KEY
+```
+
+The feature request only arrives from a user action in **Settings → Notifications**.
+Each browser/device gets its own subscription bound to the workspace/site it was
+registered on, so enable notifications separately on each workspace site you use. Each
+project has an on/off switch. Subscriptions expire when the browser or push service
+retires them; removing the device in settings or switching accounts removes that site's
+device association. A browser enabled on two workspace sites has a separate subscription
+for each. Removing a member removes that workspace's devices and preferences; other workspaces keep
+theirs. Notification text is fixed and generic (no issue title, project, actor, comment or
+identifier). A click stays on the same origin, opens the issue page and rechecks access;
+an event in one workspace is only delivered to devices registered on that workspace's
+site.
+Repeated notifications for the same person and issue are coalesced for about a minute,
+and repeated browser notifications for the same issue replace rather than stack. Every
+push that reaches a device shows a visible notification, because WebKit (Safari) can
+revoke a subscription that receives a push without one. Duplicate suppression therefore
+happens before delivery: it works only while the realtime hub is available and the
+reader's focus report is fresh. Without the hub, a focused issue tab may occasionally
+show an extra alert for the same issue (the shared notification tag still replaces an
+existing notification for that issue). Each account can register up to eight browser
+devices across sites (each site registration counts toward the cap); a subscription that
+cannot be verified as belonging to the signed-in account is removed from the browser, so
+a shared browser does not keep the previous person's notifications.
+Existing subscriptions use the same key pair, so keep it stable — rotating it makes
+everyone subscribe again. Supported browsers expose the Push API; on iOS and iPadOS the
+app must be added to the Home Screen first. No extra push provider or Cloudflare
+binding is required; the browser's own push service carries the encrypted message.
+See [Where your data lives](/projektor/guides/data-and-privacy/) for what that service sees.
+
+**Removing a person's notifications.** Cloudflare Access or your identity provider is the
+gate, but it does not tell Projektor when someone is removed, and an existing browser
+push subscription is delivered by the Worker without any browser session. Natural Access
+session expiry therefore keeps notifications working by design; permanent removal needs
+an explicit Projektor step. After removing someone from Cloudflare Access or your
+identity provider, open **Settings → Resource limits** (`/settings/resources`) as a
+deployment admin (an email in `ADMIN_EMAILS`) and use **Revoke push notifications**, or
+call `POST /api/admin/push/revoke` from an authenticated admin browser session with
+`{"email":"person@example.com"}`. It returns `{"ok":true,"revokedDevices":N}` and deletes
+every browser push subscription for that email across all workspaces in this deployment.
+Workspace memberships, API tokens and OAuth grants are not changed. Removing a project
+grant stops only that project's notifications through the send-time access check;
+removing a workspace member deletes that workspace's device subscriptions while other
+workspaces keep theirs.
+
+If no deployment admin can sign in (for example, the only admin was the person removed),
+an operator with Cloudflare D1 access can delete the same rows directly. This is a
+fallback, not the normal path:
+
+```bash
+wrangler d1 execute projektor --remote --command \
+  "DELETE FROM push_subscriptions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = lower('person@example.com'))"
+```
+
+Use your own `database_name` from `wrangler.toml` in place of `projektor` if you changed
+it. Zero-touch identity-provider sync is a separate follow-up; this operator step is
+required whenever access is revoked permanently.
 
 ### 8. Deploy
 
