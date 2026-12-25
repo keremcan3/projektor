@@ -3,9 +3,12 @@ import { ApiError, apiFetch } from "../utils/api-client";
 import { type FeatureConfig, getFeatureConfig } from "../utils/brand";
 import {
 	type BrowserPushSubscription,
+	cleanupBrowserPushSubscription,
 	detectPushSupport,
 	getExistingPushSubscription,
+	isPushCleanupPending,
 	isPushSubscriptionExpired,
+	PUSH_CLEANUP_GUIDANCE,
 	PUSH_PREFERENCES_PATH,
 	PUSH_SUBSCRIPTIONS_CHECK_PATH,
 	PUSH_SUBSCRIPTIONS_PATH,
@@ -13,10 +16,12 @@ import {
 	type PushSupportState,
 	pushProjectPreferencePath,
 	pushSubscriptionBody,
+	pushSubscriptionKeyState,
 	readNotificationPermission,
 	requestNotificationPermission,
+	retryPendingPushCleanup,
 	subscribeBrowserPush,
-	unsubscribeBrowserPush,
+	unsubscribePushAndTrackCleanup,
 } from "../utils/push";
 import { resolveWorkspaceSlug } from "../utils/workspace";
 import { Button } from "./ui/Button";
@@ -42,6 +47,7 @@ interface PreferencesResponse {
 
 interface CheckResponse {
 	owned?: unknown;
+	deliveryPaused?: unknown;
 }
 
 const DEFAULT_FEATURE_CONFIG: FeatureConfig = {
@@ -90,7 +96,8 @@ function normalizeProjects(value: unknown): PushProject[] {
  * Permission is only requested after a click on "Enable notifications". The VAPID public
  * key and feature flag come from the cached /api/config/brand response via
  * getFeatureConfig(), never from browser storage. Device and project preferences live on
- * the server; this island keeps no push state in localStorage.
+ * the server; the only localStorage value this feature may set is a non-identifying
+ * pending-cleanup flag (see utils/push.ts), retried on later loads.
  */
 export default function NotificationSettings({
 	workspaceSlug: propWorkspaceSlug,
@@ -107,6 +114,9 @@ export default function NotificationSettings({
 	const [notice, setNotice] = useState<string | null>(null);
 	const [subscription, setSubscription] = useState<BrowserPushSubscription | null>(null);
 	const [subscribed, setSubscribed] = useState(false);
+	const [deliveryPaused, setDeliveryPaused] = useState(false);
+	const [keyMismatch, setKeyMismatch] = useState(false);
+	const [cleanupWarning, setCleanupWarning] = useState(false);
 	const [busy, setBusy] = useState<"enable" | "disable" | null>(null);
 	const [togglingProjectId, setTogglingProjectId] = useState<string | null>(null);
 
@@ -119,6 +129,9 @@ export default function NotificationSettings({
 		setProjectsUnavailable(false);
 		setSubscription(null);
 		setSubscribed(false);
+		setDeliveryPaused(false);
+		setKeyMismatch(false);
+		setCleanupWarning(false);
 
 		(async () => {
 			const supportState = detectPushSupport();
@@ -150,7 +163,11 @@ export default function NotificationSettings({
 
 			let existing: BrowserPushSubscription | null = null;
 			let isSubscribed = false;
+			let isPaused = false;
+			let needsReenable = false;
 			let cleanupNotice: string | null = null;
+			const retryOutcome = await retryPendingPushCleanup().catch(() => "failed" as const);
+			let cleanupOk = retryOutcome !== "failed";
 			const canHaveDevice =
 				!rejected && featureConfig.webPush.enabled && supportState === "supported";
 
@@ -160,10 +177,10 @@ export default function NotificationSettings({
 					if (initialPermission !== "granted") {
 						// The browser will not show notifications without permission; an old
 						// subscription cannot be used, so drop it on this device.
-						await unsubscribeBrowserPush(existing);
+						cleanupOk = await unsubscribePushAndTrackCleanup(existing);
 						existing = null;
 					} else if (isPushSubscriptionExpired(existing)) {
-						await unsubscribeBrowserPush(existing);
+						cleanupOk = await unsubscribePushAndTrackCleanup(existing);
 						existing = null;
 						cleanupNotice =
 							"Your notification subscription expired. Enable notifications again to keep receiving them.";
@@ -176,11 +193,19 @@ export default function NotificationSettings({
 								on401: "throw",
 							});
 							if (check?.owned === true) {
-								isSubscribed = true;
+								const keyState = featureConfig.webPush.publicKey
+									? pushSubscriptionKeyState(existing, featureConfig.webPush.publicKey)
+									: "unknown";
+								if (keyState === "match") {
+									isSubscribed = true;
+									isPaused = check?.deliveryPaused === true;
+								} else {
+									needsReenable = true;
+								}
 							} else {
 								// This browser's subscription belongs to a different account (or the
 								// server has no record): never silently inherit it on an account switch.
-								await unsubscribeBrowserPush(existing);
+								cleanupOk = await unsubscribePushAndTrackCleanup(existing);
 								existing = null;
 								cleanupNotice =
 									"This device's notification subscription is no longer connected to your account. Enable notifications again to resume.";
@@ -188,7 +213,7 @@ export default function NotificationSettings({
 						} catch (err) {
 							// Fail closed: if we cannot verify ownership, stop this browser from
 							// delivering the previous account's pushes instead of merely hiding it.
-							await unsubscribeBrowserPush(existing);
+							if (existing) cleanupOk = await unsubscribePushAndTrackCleanup(existing);
 							cleanupNotice = `Could not verify this device's notification subscription: ${apiErrorMessage(err)}`;
 							existing = null;
 						}
@@ -204,6 +229,9 @@ export default function NotificationSettings({
 			setProjectsUnavailable(rejected);
 			setSubscription(existing);
 			setSubscribed(isSubscribed);
+			setDeliveryPaused(isPaused);
+			setKeyMismatch(needsReenable);
+			setCleanupWarning(!cleanupOk || isPushCleanupPending());
 			setNotice(cleanupNotice);
 			setLoadError(preferencesError);
 			setLoading(false);
@@ -243,10 +271,45 @@ export default function NotificationSettings({
 				return;
 			}
 
-			let existing = subscription ?? (await getExistingPushSubscription());
-			if (existing && isPushSubscriptionExpired(existing)) {
-				await unsubscribeBrowserPush(existing);
-				existing = null;
+			const needsCleanup = cleanupWarning || isPushCleanupPending();
+			if (needsCleanup) {
+				// A previous cleanup failed; retry it before creating or reusing a device.
+				const cleanup = await cleanupBrowserPushSubscription();
+				if (cleanup === "failed") {
+					setCleanupWarning(true);
+					return;
+				}
+				setCleanupWarning(false);
+				setSubscription(null);
+			}
+
+			let existing = needsCleanup ? null : (subscription ?? (await getExistingPushSubscription()));
+			if (existing) {
+				const keyState = pushSubscriptionKeyState(existing, feature.webPush.publicKey);
+				if (keyState !== "match" || isPushSubscriptionExpired(existing)) {
+					if (keyState !== "match") {
+						// Explicit recovery after a VAPID rotation: remove the old server row, then
+						// unsubscribe the old browser subscription before subscribing with the
+						// current key below.
+						try {
+							await apiFetch(PUSH_SUBSCRIPTIONS_REMOVE_PATH, {
+								method: "POST",
+								workspaceSlug,
+								body: { endpoint: existing.endpoint },
+								on401: "throw",
+							});
+						} catch {}
+					}
+					const cleaned = await unsubscribePushAndTrackCleanup(existing);
+					if (!cleaned) {
+						setCleanupWarning(true);
+						return;
+					}
+					setCleanupWarning(false);
+					setSubscription(null);
+					setKeyMismatch(false);
+					existing = null;
+				}
 			}
 			active = existing ?? (await subscribeBrowserPush(feature.webPush.publicKey));
 			const body = pushSubscriptionBody(active);
@@ -259,15 +322,22 @@ export default function NotificationSettings({
 			});
 			setSubscription(active);
 			setSubscribed(true);
+			setDeliveryPaused(false);
+			setKeyMismatch(false);
+			setCleanupWarning(false);
 		} catch (err) {
 			const current = readNotificationPermission();
 			if (current === "denied") setPermission("denied");
 			if (err instanceof ApiError && err.status === 409) {
 				// Another account's server row still owns this endpoint. Drop the browser
 				// subscription too, so that row cannot keep delivering to this browser.
-				if (active) await unsubscribeBrowserPush(active);
+				if (active) {
+					const cleaned = await unsubscribePushAndTrackCleanup(active);
+					if (!cleaned) setCleanupWarning(true);
+				}
 				setSubscription(null);
 				setSubscribed(false);
+				setDeliveryPaused(false);
 			}
 			setError(apiErrorMessage(err));
 		} finally {
@@ -293,10 +363,12 @@ export default function NotificationSettings({
 				} catch (err) {
 					removeError = err;
 				}
-				await unsubscribeBrowserPush(active);
+				const cleaned = await unsubscribePushAndTrackCleanup(active);
+				setCleanupWarning(!cleaned);
 			}
 			setSubscription(null);
 			setSubscribed(false);
+			setDeliveryPaused(false);
 			if (removeError) throw removeError;
 		} catch (err) {
 			setError(apiErrorMessage(err));
@@ -351,6 +423,14 @@ export default function NotificationSettings({
 	return (
 		<div class="flex flex-col gap-6" data-testid="notification-settings">
 			{loadError && <FormError>Failed to load notification preferences: {loadError}</FormError>}
+			{cleanupWarning && (
+				<p
+					role="status"
+					class="m-0 rounded-md border border-border bg-surface p-3 text-sm text-danger-text"
+				>
+					{PUSH_CLEANUP_GUIDANCE}
+				</p>
+			)}
 
 			{support === "ios-needs-install" && (
 				<Card>
@@ -386,6 +466,11 @@ export default function NotificationSettings({
 			{supported && !featureUnavailable && (
 				<Card>
 					<h2 class="section-title m-0">This device</h2>
+					<p class="m-0 text-sm text-text-muted">
+						Notifications are per workspace site. Each workspace site has its own browser permission
+						and subscription, so enable notifications separately on every workspace site where you
+						want alerts.
+					</p>
 					{permissionDenied ? (
 						<p class="m-0 text-sm text-text-muted">
 							Notifications are blocked in your browser settings for this site. Allow them in your
@@ -395,14 +480,33 @@ export default function NotificationSettings({
 						<>
 							<p class="m-0 text-sm text-text-base">
 								{subscribed
-									? "Notifications are enabled on this device."
-									: "Notifications are off on this device."}
+									? deliveryPaused
+										? "Notifications are paused on this device."
+										: "Notifications are enabled on this device."
+									: keyMismatch
+										? "Notifications must be re-enabled on this device to use the server's current notification key."
+										: "Notifications are off on this device."}
 							</p>
+							{subscribed && deliveryPaused && (
+								<p class="m-0 text-sm text-text-muted">
+									Recent notifications could not be delivered. Resume notifications to re-enable
+									delivery on this device.
+								</p>
+							)}
 							<p class="m-0 text-sm text-text-muted">
 								Notifications show only a fixed category message ("You have a new assignment" or
 								"You have a new reply"). No issue title, project name, comment or address is shown.
 							</p>
-							<div class="flex items-center gap-2">
+							<div class="flex flex-wrap items-center gap-2">
+								{subscribed && deliveryPaused && (
+									<Button
+										variant="primary"
+										disabled={busy !== null}
+										onClick={() => void handleEnable()}
+									>
+										{busy === "enable" ? "Resuming…" : "Resume notifications"}
+									</Button>
+								)}
 								{subscribed ? (
 									<Button
 										variant="outline"
@@ -417,7 +521,11 @@ export default function NotificationSettings({
 										disabled={busy !== null}
 										onClick={() => void handleEnable()}
 									>
-										{busy === "enable" ? "Enabling…" : "Enable notifications"}
+										{busy === "enable"
+											? "Enabling…"
+											: keyMismatch
+												? "Re-enable notifications"
+												: "Enable notifications"}
 									</Button>
 								)}
 							</div>
@@ -439,8 +547,9 @@ export default function NotificationSettings({
 						Projects
 					</h2>
 					<p class="m-0 mb-3 text-sm text-text-muted">
-						Choose which projects can send you notifications. These preferences are saved to your
-						account and apply to every device where you enable notifications.
+						Choose which projects in this workspace can send you notifications. These preferences
+						are saved to your account and apply to every device where you enable notifications for
+						this workspace.
 					</p>
 					{projects.length === 0 ? (
 						<p class="m-0 text-sm text-text-muted">You do not have access to any projects yet.</p>

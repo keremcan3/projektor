@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetApiFetchStateForTests } from "../utils/api-client";
 import { type FeatureConfig, getFeatureConfig } from "../utils/brand";
-import type { BrowserPushSubscription } from "../utils/push";
+import { type BrowserPushSubscription, PUSH_CLEANUP_PENDING_KEY } from "../utils/push";
 import NotificationSettings from "./NotificationSettings";
 
 vi.mock("../utils/brand", () => ({
@@ -38,6 +38,7 @@ let calls: ApiCall[] = [];
 let projects: PushProject[] = [];
 let projectsStatus = 200;
 let checkOwned = false;
+let checkDeliveryPaused: boolean | undefined;
 let checkStatus = 200;
 let registerStatus = 200;
 let removeStatus = 200;
@@ -68,7 +69,10 @@ function stubApi() {
 			return json(registerStatus, registerStatus < 400 ? { ok: true } : { error: failMessage });
 		}
 		if (method === "POST" && target === "/api/push/subscriptions/check") {
-			return json(checkStatus, checkStatus < 400 ? { owned: checkOwned } : { error: failMessage });
+			if (checkStatus >= 400) return json(checkStatus, { error: failMessage });
+			const body: { owned: boolean; deliveryPaused?: boolean } = { owned: checkOwned };
+			if (checkDeliveryPaused !== undefined) body.deliveryPaused = checkDeliveryPaused;
+			return json(checkStatus, body);
 		}
 		if (method === "POST" && target === "/api/push/subscriptions/remove") {
 			return json(removeStatus, removeStatus < 400 ? { ok: true } : { error: failMessage });
@@ -84,11 +88,25 @@ function stubApi() {
 
 type FakeSubscription = BrowserPushSubscription & { unsubscribe: ReturnType<typeof vi.fn> };
 
-function makeSubscription(options: { endpoint?: string; expirationTime?: number | null } = {}) {
+function keyBuffer(bytes: number[] = [1, 2, 3]): ArrayBuffer {
+	return new Uint8Array(bytes).buffer;
+}
+
+function makeSubscription(
+	options: {
+		endpoint?: string;
+		expirationTime?: number | null;
+		applicationServerKey?: ArrayBuffer | null;
+		omitKeyOptions?: boolean;
+	} = {}
+) {
 	const endpoint = options.endpoint ?? "https://push.example/sub/1";
+	const applicationServerKey =
+		options.applicationServerKey === undefined ? keyBuffer() : options.applicationServerKey;
 	const subscription = {
 		endpoint,
 		expirationTime: options.expirationTime ?? null,
+		...(options.omitKeyOptions ? {} : { options: { applicationServerKey } }),
 		toJSON: () => ({
 			endpoint,
 			expirationTime: subscription.expirationTime,
@@ -143,6 +161,7 @@ beforeEach(() => {
 	projects = [];
 	projectsStatus = 200;
 	checkOwned = false;
+	checkDeliveryPaused = undefined;
 	checkStatus = 200;
 	registerStatus = 200;
 	removeStatus = 200;
@@ -265,6 +284,15 @@ describe("NotificationSettings — explicit opt-in and device states", () => {
 		expect(requestPermission).not.toHaveBeenCalled();
 		expect(screen.queryByRole("button", { name: "Enable notifications" })).toBeNull();
 		expect(screen.queryByRole("switch")).toBeNull();
+	});
+
+	it("explains that notifications are per workspace site and each origin needs its own subscription", async () => {
+		renderSettings();
+		expect(await screen.findByText("Notifications are off on this device.")).toBeTruthy();
+		expect(screen.getByText(/Notifications are per workspace site/i)).toBeTruthy();
+		expect(
+			screen.getByText(/enable notifications separately on every workspace site/i)
+		).toBeTruthy();
 	});
 
 	it("handles an expired browser subscription by unsubscribing it and asking to enable again", async () => {
@@ -394,6 +422,247 @@ describe("NotificationSettings — explicit opt-in and device states", () => {
 	});
 });
 
+describe("NotificationSettings — VAPID key rotation", () => {
+	it("preserves an existing subscription when the browser key matches the current public key", async () => {
+		const existing = makeSubscription();
+		const { pushManager } = installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		renderSettings();
+
+		expect(await screen.findByText("Notifications are enabled on this device.")).toBeTruthy();
+		expect(existing.unsubscribe).not.toHaveBeenCalled();
+		expect(pushManager.subscribe).not.toHaveBeenCalled();
+		expect(
+			calls.some((call) => call.method === "POST" && call.url === "/api/push/subscriptions")
+		).toBe(false);
+		expect(calls.some((call) => call.url === "/api/push/subscriptions/remove")).toBe(false);
+	});
+
+	it("marks a mismatched subscription as needing re-enable without cleaning it up automatically", async () => {
+		const existing = makeSubscription({ applicationServerKey: keyBuffer([9, 9, 9]) });
+		const { pushManager } = installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		renderSettings();
+
+		expect(
+			await screen.findByText(/Notifications must be re-enabled on this device/i)
+		).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Re-enable notifications" })).toBeTruthy();
+		expect(existing.unsubscribe).not.toHaveBeenCalled();
+		expect(pushManager.subscribe).not.toHaveBeenCalled();
+		expect(calls.some((call) => call.url === "/api/push/subscriptions/remove")).toBe(false);
+		expect(
+			calls.some((call) => call.method === "POST" && call.url === "/api/push/subscriptions")
+		).toBe(false);
+	});
+
+	it("replaces a mismatched subscription on explicit re-enable with the current key, one registration", async () => {
+		const oldSubscription = makeSubscription({
+			endpoint: "https://push.example/old",
+			applicationServerKey: keyBuffer([9, 9, 9]),
+		});
+		const newSubscription = makeSubscription({ endpoint: "https://push.example/new" });
+		const { pushManager } = installPushBrowser({
+			permission: "granted",
+			existing: oldSubscription,
+			subscribeResult: newSubscription,
+		});
+		checkOwned = true;
+		pushManager.getSubscription.mockResolvedValueOnce(oldSubscription).mockResolvedValue(null);
+		renderSettings();
+		await screen.findByText(/Notifications must be re-enabled on this device/i);
+
+		fireEvent.click(screen.getByRole("button", { name: "Re-enable notifications" }));
+
+		expect(await screen.findByText("Notifications are enabled on this device.")).toBeTruthy();
+		expect(oldSubscription.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+		const subscribeOptions = pushManager.subscribe.mock.calls[0]?.[0] as {
+			userVisibleOnly: boolean;
+			applicationServerKey: Uint8Array;
+		};
+		expect(subscribeOptions.userVisibleOnly).toBe(true);
+		expect([...subscribeOptions.applicationServerKey]).toEqual([1, 2, 3]);
+		const remove = calls.find(
+			(call) => call.method === "POST" && call.url === "/api/push/subscriptions/remove"
+		);
+		expect(remove?.body).toEqual({ endpoint: oldSubscription.endpoint });
+		const registrations = calls.filter(
+			(call) => call.method === "POST" && call.url === "/api/push/subscriptions"
+		);
+		expect(registrations).toHaveLength(1);
+		expect((registrations[0]?.body as { endpoint?: string })?.endpoint).toBe(
+			newSubscription.endpoint
+		);
+	});
+
+	it("treats missing applicationServerKey metadata as needing re-enable", async () => {
+		for (const options of [{ omitKeyOptions: true }, { applicationServerKey: null }]) {
+			const existing = makeSubscription(options);
+			installPushBrowser({ permission: "granted", existing });
+			checkOwned = true;
+			const view = renderSettings();
+			expect(
+				await screen.findByText(/Notifications must be re-enabled on this device/i)
+			).toBeTruthy();
+			expect(existing.unsubscribe).not.toHaveBeenCalled();
+			view.unmount();
+		}
+	});
+});
+
+describe("NotificationSettings — paused delivery (finding 5)", () => {
+	it("shows a paused state and resume action for an owned matching subscription", async () => {
+		const existing = makeSubscription();
+		const { pushManager } = installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		checkDeliveryPaused = true;
+		renderSettings();
+
+		expect(await screen.findByText("Notifications are paused on this device.")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Resume notifications" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Turn off notifications" })).toBeTruthy();
+		expect(screen.queryByText("Notifications are enabled on this device.")).toBeNull();
+		expect(existing.unsubscribe).not.toHaveBeenCalled();
+		expect(pushManager.subscribe).not.toHaveBeenCalled();
+		expect(
+			calls.some((call) => call.method === "POST" && call.url === "/api/push/subscriptions")
+		).toBe(false);
+		expect(document.body.textContent).not.toContain(existing.endpoint);
+	});
+
+	it("re-registers the existing endpoint with current keys on Resume and becomes active", async () => {
+		const existing = makeSubscription();
+		const { pushManager } = installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		checkDeliveryPaused = true;
+		renderSettings();
+		await screen.findByText("Notifications are paused on this device.");
+
+		fireEvent.click(screen.getByRole("button", { name: "Resume notifications" }));
+
+		expect(await screen.findByText("Notifications are enabled on this device.")).toBeTruthy();
+		expect(screen.queryByText("Notifications are paused on this device.")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Resume notifications" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Turn off notifications" })).toBeTruthy();
+		expect(pushManager.subscribe).not.toHaveBeenCalled();
+		expect(existing.unsubscribe).not.toHaveBeenCalled();
+		expect(calls.some((call) => call.url === "/api/push/subscriptions/remove")).toBe(false);
+		const registrations = calls.filter(
+			(call) => call.method === "POST" && call.url === "/api/push/subscriptions"
+		);
+		expect(registrations).toHaveLength(1);
+		expect(registrations[0]?.body).toEqual({
+			endpoint: existing.endpoint,
+			expirationTime: null,
+			keys: { p256dh: "p256dh-key", auth: "auth-key" },
+		});
+		expect(registrations[0]?.headers["X-Workspace-Slug"]).toBe("ws");
+	});
+
+	it("stays enabled with no paused copy when deliveryPaused is false", async () => {
+		const existing = makeSubscription();
+		installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		checkDeliveryPaused = false;
+		renderSettings();
+
+		expect(await screen.findByText("Notifications are enabled on this device.")).toBeTruthy();
+		expect(screen.queryByText(/paused/i)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Resume notifications" })).toBeNull();
+	});
+
+	it("treats a legacy check response without deliveryPaused as not paused", async () => {
+		const existing = makeSubscription();
+		installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		checkDeliveryPaused = undefined;
+		renderSettings();
+
+		expect(await screen.findByText("Notifications are enabled on this device.")).toBeTruthy();
+		expect(screen.queryByText(/paused/i)).toBeNull();
+	});
+
+	it("keeps the key-mismatch state ahead of a paused flag", async () => {
+		const existing = makeSubscription({ applicationServerKey: keyBuffer([9, 9, 9]) });
+		installPushBrowser({ permission: "granted", existing });
+		checkOwned = true;
+		checkDeliveryPaused = true;
+		renderSettings();
+
+		expect(
+			await screen.findByText(/Notifications must be re-enabled on this device/i)
+		).toBeTruthy();
+		expect(screen.queryByText(/paused/i)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Resume notifications" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Re-enable notifications" })).toBeTruthy();
+	});
+});
+
+describe("NotificationSettings — cleanup failure recovery", () => {
+	it("shows guidance and records a pending marker when a subscription cannot be unsubscribed", async () => {
+		const stale = makeSubscription();
+		stale.unsubscribe.mockResolvedValue(false);
+		installPushBrowser({ permission: "granted", existing: stale });
+		checkStatus = 500;
+		renderSettings();
+
+		expect(await screen.findByText(/could not be turned off on this browser/i)).toBeTruthy();
+		expect(stale.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBe("1");
+		expect(screen.getByText("Notifications are off on this device.")).toBeTruthy();
+	});
+
+	it("retries a pending cleanup on load and clears the marker", async () => {
+		localStorage.setItem(PUSH_CLEANUP_PENDING_KEY, "1");
+		const oldSubscription = makeSubscription({ endpoint: "https://push.example/old" });
+		const { pushManager } = installPushBrowser({
+			permission: "granted",
+			existing: oldSubscription,
+		});
+		pushManager.getSubscription.mockResolvedValueOnce(oldSubscription).mockResolvedValue(null);
+		renderSettings();
+
+		expect(await screen.findByText("Notifications are off on this device.")).toBeTruthy();
+		await waitFor(() => expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBeNull());
+		expect(oldSubscription.unsubscribe).toHaveBeenCalledTimes(1);
+		expect(calls.some((call) => call.url === "/api/push/subscriptions/check")).toBe(false);
+	});
+
+	it("does not claim an old browser subscription after a failed cleanup on Enable", async () => {
+		const oldSubscription = makeSubscription({ endpoint: "https://push.example/old" });
+		oldSubscription.unsubscribe.mockResolvedValueOnce(false).mockResolvedValue(true);
+		const newSubscription = makeSubscription({ endpoint: "https://push.example/new" });
+		const { pushManager } = installPushBrowser({
+			permission: "granted",
+			existing: oldSubscription,
+			subscribeResult: newSubscription,
+		});
+		checkOwned = false;
+		pushManager.getSubscription
+			.mockResolvedValueOnce(oldSubscription)
+			.mockResolvedValueOnce(oldSubscription)
+			.mockResolvedValueOnce(null);
+		renderSettings();
+
+		expect(await screen.findByText(/could not be turned off on this browser/i)).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Enable notifications" }));
+
+		expect(await screen.findByText("Notifications are enabled on this device.")).toBeTruthy();
+		expect(oldSubscription.unsubscribe).toHaveBeenCalledTimes(2);
+		expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+		const registrations = calls.filter(
+			(call) => call.method === "POST" && call.url === "/api/push/subscriptions"
+		);
+		expect(registrations).toHaveLength(1);
+		expect((registrations[0]?.body as { endpoint?: string })?.endpoint).toBe(
+			newSubscription.endpoint
+		);
+		expect(JSON.stringify(registrations[0]?.body)).not.toContain(oldSubscription.endpoint);
+		expect(localStorage.getItem(PUSH_CLEANUP_PENDING_KEY)).toBeNull();
+	});
+});
+
 describe("NotificationSettings — project preferences", () => {
 	beforeEach(() => {
 		projects = [
@@ -406,6 +675,12 @@ describe("NotificationSettings — project preferences", () => {
 
 	it("lists visible projects with their saved switches and sends the exact PUT body on toggle", async () => {
 		renderSettings();
+		expect(
+			await screen.findByText(/Choose which projects in this workspace can send you notifications/i)
+		).toBeTruthy();
+		expect(
+			screen.getByText(/apply to every device where you enable notifications for this workspace/i)
+		).toBeTruthy();
 		const alpha = (await screen.findByRole("switch", {
 			name: "PROJ · Alpha",
 		})) as HTMLButtonElement;
