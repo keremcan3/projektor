@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ALL_OPERATIONS } from "../openapi";
 import { defineOperation, toMcpTool } from "../operations/define";
 import { coreMCPTools } from "../routes/mcp";
+import { requestWorkspaceAccess } from "../services/access-requests";
 import { ForbiddenError, NotFoundError } from "../services/errors";
 import type { ServiceCtx } from "../services/types";
 import { seedIssue, seedMember, seedProject, seedUser, seedWorkspace } from "./helpers";
@@ -18,6 +19,7 @@ const WORKSPACE_LESS = [
 	"get_workflow",
 	"list_playbooks",
 	"list_workspaces",
+	"request_workspace_access",
 ];
 
 const VIEWER_ACCEPTED: Record<string, string> = {
@@ -126,6 +128,22 @@ async function fixture() {
 			.run();
 		return { projectId: pid, feedbackId };
 	};
+	const accessRequest = async () => {
+		const requester = await seedUser(`${crypto.randomUUID()}@example.com`);
+		const req = await requestWorkspaceAccess(
+			{
+				db: env.DB,
+				kv: env.KV,
+				r2: env.R2,
+				workspaceId: "",
+				userId: requester.id,
+				role: "viewer",
+				authKind: "human",
+			},
+			{ workspaceSlug: workspace.slug }
+		);
+		return { id: req.id };
+	};
 
 	return {
 		workspace,
@@ -148,6 +166,7 @@ async function fixture() {
 		taskStatus,
 		source,
 		feedback,
+		accessRequest,
 	};
 }
 
@@ -313,6 +332,8 @@ const CALLS: Record<string, (f: Fixture) => object | Promise<object>> = {
 		canCreateProjects: true,
 	}),
 	update_workspace_brand: () => ({ displayName: "B" }),
+	approve_access_request: (f) => f.accessRequest(),
+	reject_access_request: (f) => f.accessRequest(),
 };
 
 const guarded = ALL_OPERATIONS.filter((o) => o.tier !== "read" && o.workspace !== false);
